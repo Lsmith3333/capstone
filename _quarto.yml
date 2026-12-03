@@ -1,0 +1,24 @@
+project:
+  type: website
+
+website:
+  search: false
+  title: "Shelter Insights"
+  page-navigation: true
+  navbar:
+    left:
+      - text: "Data Input / Shelter Profile"
+        href: input.qmd
+      - text: "County Benchmarking"
+        href: benchmarking.qmd
+      - text: "Regional Transfer Intelligence"
+        href: transfers.qmd
+      - text: "Trends"
+        href: trends.qmd
+      - text: "About the Data"
+        href: methodology.qmd
+
+format:
+  html:
+    toc: true
+    css: styles.css

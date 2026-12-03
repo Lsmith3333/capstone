@@ -1,0 +1,229 @@
+:root {
+  --page-background: #F2F3F5;
+  --body-text: #000000;
+  --blue: #5F72C7;
+  --white: #FFFFFF;
+  --sans-serif: Arial, Helvetica, sans-serif;
+}
+
+body {
+  background-color: var(--page-background);
+  color: var(--body-text);
+  font-family: var(--sans-serif);
+}
+
+.navbar {
+  background-color: var(--blue) !important;
+}
+
+.navbar .navbar-brand,
+.navbar .nav-link {
+  color: var(--white) !important;
+}
+
+a {
+  color: var(--blue);
+}
+
+.filter-section {
+  margin: 1.25rem 0;
+}
+
+.filter-section label {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-weight: 600;
+}
+
+.filter-section select,
+.filter-section input {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--blue);
+  border-radius: 0.35rem;
+  background-color: var(--page-background);
+  color: var(--body-text);
+  font: inherit;
+}
+
+button,
+.btn,
+input[type="submit"] {
+  padding: 0.65rem 1rem;
+  border: 1px solid var(--blue);
+  border-radius: 0.35rem;
+  background-color: var(--blue);
+  color: var(--white);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.geographic-view-button {
+    padding: 0.5px 8px;
+    border: 1px solid #D1D5DB;
+    border-radius: 5px;
+    background-color: #FFFFFF;
+    color: #333333;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 400;
+    cursor: pointer;
+}
+
+.geographic-view-button:hover {
+    background-color: #F2F3F5;
+}
+
+.geographic-view-button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+button:hover,
+.btn:hover,
+input[type="submit"]:hover {
+  filter: brightness(0.9);
+}
+
+:focus-visible {
+  outline: 3px solid var(--body-text);
+  outline-offset: 2px;
+}
+
+/* Keep the full site title visible. */
+.navbar-brand {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow: visible;
+  font-weight: 700;
+}
+
+/* Let each page link take only the space its text needs. */
+.navbar-nav {
+  align-items: flex-start;
+}
+
+.navbar-nav .nav-link {
+  width: max-content;
+  text-align: left;
+}
+
+.navbar > .container,
+.navbar > .container-fluid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.navbar-brand {
+  flex: 0 0 auto;
+  margin-right: 1.5rem;
+  white-space: nowrap;
+}
+
+.navbar-collapse {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.navbar-nav {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1rem;
+}
+
+.navbar-nav .nav-link {
+  width: max-content;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.comparison-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    margin-bottom: 20px;
+    font-size: 13px;
+}
+
+.comparison-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.legend-color {
+    width: 11px;
+    height: 11px;
+    display: inline-block;
+    border-radius: 2px;
+}
+
+.shelter-color {
+    background-color: #E6A817;
+}
+
+.regional-color {
+    background-color: #5F72C7;
+}
+
+.comparison-metric {
+    background-color: #FFFFFF;
+    padding: 18px;
+    margin-bottom: 16px;
+    border-radius: 8px;
+}
+
+.comparison-metric h4 {
+    margin-top: 0;
+    margin-bottom: 16px;
+    font-size: 16px;
+}
+
+.comparison-bar-row {
+    display: grid;
+    grid-template-columns: 125px minmax(0, 1fr) 65px;
+    align-items: center;
+    gap: 10px;
+    margin: 12px 0;
+    font-size: 13px;
+}
+
+.comparison-bar-track {
+    height: 15px;
+    background-color: #F2F3F5;
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.comparison-bar {
+    height: 100%;
+    border-radius: 3px;
+}
+
+.comparison-bar.shelter {
+    background-color: #E6A817;
+}
+
+.comparison-bar.regional {
+    background-color: #5F72C7;
+}
+
+.comparison-value {
+    text-align: right;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.comparison-note {
+    font-size: 12px;
+    color: #666666;
+    margin-top: 16px;
+}
+
+@media (max-width: 600px) {
+    .comparison-bar-row {
+        grid-template-columns: 95px minmax(0, 1fr) 55px;
+        gap: 6px;
+    }
+}

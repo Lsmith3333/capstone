@@ -1,0 +1,17 @@
+{
+  "input.qmd": {
+    "input.html": "24ef032b"
+  },
+  "transfers.qmd": {
+    "transfers.html": "250c90c4"
+  },
+  "benchmarking.qmd": {
+    "benchmarking.html": "d0c834a3"
+  },
+  "trends.qmd": {
+    "trends.html": "0cc661d5"
+  },
+  "methodology.qmd": {
+    "methodology.html": "ed20fadd"
+  }
+}

@@ -1,0 +1,201 @@
+---
+title: "Data Input / Shelter Profile"
+jupyter: python3
+format:
+  html:
+    toc: false
+    css: styles.css
+---
+
+Enter your shelter information.
+
+```{python}
+#| echo: false
+
+# Decision 60: Read the State and County values for the cascading dropdowns.
+from pathlib import Path
+from html import escape
+import pandas as pd
+from IPython.display import HTML, display
+
+workbook_path = Path("shelter_income_data.xlsx")
+data = pd.read_excel(workbook_path, usecols=["State", "County"])
+
+# Decision 60: Prepare the state and county labels from the workbook.
+for column in ["State", "County"]:
+    data[column] = data[column].astype("string").str.strip()
+
+data = data.dropna(subset=["State", "County"])
+data = data[(data["State"] != "") & (data["County"] != "")]
+
+states = sorted(data["State"].unique(), key=str.casefold)
+state_options = "\n".join(
+    f'<option value="{escape(state, quote=True)}">{escape(state)}</option>'
+    for state in states
+)
+
+state_county_pairs = sorted(
+    set(zip(data["State"], data["County"])),
+    key=lambda pair: (pair[0].casefold(), pair[1].casefold()),
+)
+county_options = "\n".join(
+    f'<option value="{escape(county, quote=True)}" '
+    f'data-state="{escape(state, quote=True)}">'
+    f'{escape(county)}</option>'
+    for state, county in state_county_pairs
+)
+
+years = [2019, 2020, 2021, 2022, 2023, 2024, 2025]
+year_options = "\n".join(
+    f'<option value="{year}">{year}</option>'
+    for year in years
+)
+
+# Decision 60: Display both dropdowns for the form submit script.
+form_html = f"""
+<form id="filter-form">
+  <div class="filter-section">
+    <label for="state">State</label>
+    <select id="state" data-tableau-field="State">
+      <option value="">Choose a state</option>
+      {state_options}
+    </select>
+  </div>
+
+  <div class="filter-section">
+    <label for="county">County</label>
+    <select id="county" data-tableau-field="County" disabled>
+      <option value="">Choose a state first</option>
+      {county_options}
+    </select>
+  </div>
+  
+  <div class="filter-section">
+    <label for="year">Year</label>
+    <select id="year" data-tableau-field="Data Year">
+      <option value="">Choose a year</option>
+      {year_options}
+    </select>
+  </div>
+  
+  <div class="filter-section">
+    <label for="species-type">Species Type</label>
+    <select id="species-type" data-tableau-field="Species Type">
+      <option value="">All</option>
+      <option value="Canine">Canines Only</option>
+      <option value="Feline">Felines Only</option>
+    </select>
+  </div>
+
+  <div class="filter-section">
+    <label for="Total: Live Intakes Gross">Total live intake</label>
+    <input id="Total: Live Intakes Gross" type="number" min="0" step="1"
+         data-tableau-field="User Total Live Intake"
+         data-tableau-parameter="true">
+  </div>
+
+  <div class="filter-section">
+    <label for="Total: Live Outcomes">Total live outcomes</label>
+    <input id="Total: Live Outcomes" type="number" min="0" step="1"
+         data-tableau-field="User Total Live Outcomes"
+         data-tableau-parameter="true">
+  </div>
+  
+  <div class="filter-section">
+    <label for="Total: Live Intakes Transferred In">Total transfers in</label>
+    <input id="Total: Live Intakes Transferred In" type="number" min="0" step="1"
+         data-tableau-field="User Total Transfers In"
+         data-tableau-parameter="true">
+  </div>
+  
+  <div class="filter-section">
+    <label for="Total: Live Outcomes Transferred Out">Total transfers out</label>
+    <input id="Total: Live Outcomes Transferred Out" type="number" min="0" step="1"
+         data-tableau-field="User Total Transfers Out"
+         data-tableau-parameter="true">
+  </div>
+
+
+  <button type="submit">Explore the charts</button>
+</form>
+"""
+
+display(HTML(form_html))
+```
+
+<script>
+  // Decision 60: Show only counties associated with the selected state.
+  const stateSelect = document.getElementById("state");
+  const countySelect = document.getElementById("county");
+
+  const countyPairs = Array.from(
+    countySelect.querySelectorAll("option[data-state]"),
+    (option) => ({
+      state: option.dataset.state,
+      value: option.value,
+      label: option.textContent,
+    })
+  );
+
+  function updateCountyOptions() {
+    const selectedState = stateSelect.value;
+
+    countySelect.replaceChildren(
+      new Option(
+        selectedState ? "Choose a county" : "Choose a state first",
+        ""
+      )
+    );
+
+    countyPairs
+      .filter((item) => item.state === selectedState)
+      .forEach((item) => {
+        countySelect.add(new Option(item.label, item.value));
+      });
+
+    countySelect.disabled = selectedState === "";
+  }
+
+  stateSelect.addEventListener("change", updateCountyOptions);
+  updateCountyOptions();
+</script>
+
+<script>
+document
+  .getElementById("filter-form")
+  .addEventListener("submit", (event) => {
+    event.preventDefault();
+
+    const params = new URLSearchParams();
+    const metrics = {};
+    const controls = event.currentTarget.querySelectorAll(
+      "[data-tableau-field]"
+    );
+
+    controls.forEach((control) => {
+      const fieldName = control.dataset.tableauField;
+
+      if (control.dataset.tableauParameter === "true") {
+        if (control.value !== "") {
+          metrics[fieldName] = control.value;
+        }
+        return;
+      }
+
+      const values = control.multiple
+        ? Array.from(control.selectedOptions, (option) => option.value)
+        : [control.value];
+
+      values
+        .filter((value) => value !== "")
+        .forEach((value) => params.append(fieldName, value));
+    });
+
+    sessionStorage.setItem("shelterMetrics", JSON.stringify(metrics));
+    console.log("Saving shelter metrics:", metrics);
+
+    const nextPage = new URL("benchmarking.html", window.location.href);
+    nextPage.search = params.toString();
+    window.location.href = nextPage.href;
+  });
+</script>

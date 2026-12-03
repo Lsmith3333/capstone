@@ -1,0 +1,2766 @@
+
+```{python}
+#| echo: false
+import pandas as pd
+import json
+import re
+from IPython.display import HTML, display
+
+# --------------------------------------------------
+# 1. Read the shelter dataset
+# --------------------------------------------------
+
+df = pd.read_excel("shelter_income_data.xlsx")
+
+
+# --------------------------------------------------
+# 2. Find the appropriate columns
+#    "Total" columns are used for All species.
+#    Canine/Feline columns are used for those selections.
+# --------------------------------------------------
+
+def normalize_column(name):
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def find_metric_column(species, metric):
+    """
+    Find a metric column for the selected species.
+    For All, use the Total column.
+    """
+
+    metric_normalized = normalize_column(metric)
+
+    if species == "All":
+        possible_columns = [
+            col for col in df.columns
+            if normalize_column(col).startswith("total")
+            and metric_normalized in normalize_column(col)
+        ]
+    else:
+        species_normalized = normalize_column(species)
+
+        possible_columns = [
+            col for col in df.columns
+            if normalize_column(col).startswith(species_normalized)
+            and metric_normalized in normalize_column(col)
+        ]
+
+    if not possible_columns:
+        raise ValueError(
+            f"Could not find the {metric} column for {species}. "
+            f"Check the column names in shelter_income_data.xlsx."
+        )
+
+    return possible_columns[0]
+
+
+# The four measures displayed in the County Overview.
+metric_names = {
+    "net_intakes": "Live Intakes Net",
+    "live_outcomes": "Live Outcomes",
+    "transfers_in": "Live Intakes Transferred In",
+    "transfers_out": "Live Outcomes Transferred Out"
+}
+
+
+# --------------------------------------------------
+# 3. Prepare data for All, Canine, and Feline
+# --------------------------------------------------
+
+overview_data = []
+
+for species in ["All", "Canine", "Feline"]:
+
+    selected_columns = {
+        metric: find_metric_column(species, column_name)
+        for metric, column_name in metric_names.items()
+    }
+
+    working_df = df[
+        ["State", "County", "Data Year"] +
+        list(selected_columns.values())
+    ].copy()
+
+    # Convert the four measures to numeric values.
+    for column in selected_columns.values():
+        working_df[column] = pd.to_numeric(
+            working_df[column], errors="coerce"
+        ).fillna(0)
+
+    # Add the species selection to the data.
+    working_df["Species Type"] = species
+
+    # Aggregate shelter records to the county level.
+    county_data = (
+        working_df
+        .groupby(
+            ["State", "County", "Data Year", "Species Type"],
+            as_index=False
+        )[list(selected_columns.values())]
+        .sum()
+    )
+
+    # Rename the columns to simpler names for JavaScript.
+    county_data = county_data.rename(columns={
+        selected_columns["net_intakes"]: "net_intakes",
+        selected_columns["live_outcomes"]: "live_outcomes",
+        selected_columns["transfers_in"]: "transfers_in",
+        selected_columns["transfers_out"]: "transfers_out"
+    })
+
+    overview_data.extend(
+        county_data.to_dict(orient="records")
+    )
+
+
+# Convert the prepared data to JSON for the page.
+overview_json = json.dumps(overview_data, default=str)
+
+# Prevent special characters from interfering with the script tag.
+overview_json = (
+    overview_json
+    .replace("<", "\\u003c")
+    .replace(">", "\\u003e")
+    .replace("&", "\\u0026")
+)
+
+
+# --------------------------------------------------
+# 4. Display the County Overview
+# --------------------------------------------------
+
+display(HTML(f"""
+<style>
+.county-overview {{
+    margin: 20px 0 35px 0;
+    font-family: inherit;
+}}
+
+.county-kpi-grid {{
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+    margin: 18px 0 25px 0;
+}}
+
+.county-kpi {{
+    background: #f5f6f7;
+    border: 1px solid #e1e4e8;
+    border-radius: 9px;
+    padding: 16px;
+    min-width: 0;
+}}
+
+.county-kpi-label {{
+    font-size: 13px;
+    color: #555;
+    margin-bottom: 9px;
+}}
+
+.county-kpi-value {{
+    font-size: 25px;
+    font-weight: 650;
+    color: #20252b;
+    overflow-wrap: anywhere;
+}}
+
+.county-kpi-note {{
+    font-size: 11px;
+    color: #666;
+    line-height: 1.4;
+    margin-top: 8px;
+}}
+
+.county-chart-card {{
+    border: 1px solid #e1e4e8;
+    border-radius: 9px;
+    padding: 18px;
+    margin-top: 15px;
+}}
+
+.county-chart-title {{
+    font-size: 17px;
+    font-weight: 650;
+    margin-bottom: 5px;
+}}
+
+.county-chart-subtitle {{
+    font-size: 12px;
+    color: #666;
+    margin-bottom: 20px;
+}}
+
+.county-bar-row {{
+    display: grid;
+    grid-template-columns: 135px minmax(0, 1fr) 85px;
+    gap: 12px;
+    align-items: center;
+    margin: 17px 0;
+}}
+
+.county-bar-label {{
+    font-size: 13px;
+    color: #333;
+}}
+
+.county-bar-track {{
+    background: #eceff1;
+    height: 18px;
+    border-radius: 4px;
+    overflow: hidden;
+}}
+
+.county-bar {{
+    height: 100%;
+    border-radius: 4px;
+    min-width: 0;
+}}
+
+.county-bar-intakes {{
+    background: #5F72C7;
+}}
+
+.county-bar-outcomes {{
+    background: #E6A817;
+}}
+
+.county-bar-value {{
+    font-size: 13px;
+    text-align: right;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}}
+
+.county-overview-message {{
+    padding: 15px;
+    background: #f5f6f7;
+    border-radius: 8px;
+    color: #555;
+    font-size: 14px;
+}}
+
+@media (max-width: 850px) {{
+    .county-kpi-grid {{
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }}
+}}
+
+@media (max-width: 500px) {{
+    .county-bar-row {{
+        grid-template-columns: 105px minmax(0, 1fr) 65px;
+        gap: 7px;
+    }}
+
+    .county-kpi-value {{
+        font-size: 21px;
+    }}
+}}
+</style>
+
+
+<div class="county-overview">
+
+    <div id="county-overview-heading"></div>
+
+    <div id="county-overview-content">
+        <div class="county-overview-message">
+            Loading county data...
+        </div>
+    </div>
+
+</div>
+
+
+<script id="county-overview-data" type="application/json">
+{overview_json}
+</script>
+
+
+<script>
+(function() {{
+
+    const allData = JSON.parse(
+        document.getElementById("county-overview-data").textContent
+    );
+
+    // Read the selections passed from the input page.
+    const params = new URLSearchParams(window.location.search);
+
+    function getParameter(...names) {{
+        for (const name of names) {{
+            const value = params.get(name);
+            if (value !== null && value !== "") return value;
+        }}
+        return "";
+    }}
+
+    const selectedState = getParameter("State", "state");
+    const selectedCounty = getParameter("County", "county");
+    const selectedYear = getParameter("Data Year", "DataYear", "year");
+    const selectedSpecies = getParameter(
+        "Species Type", "SpeciesType", "species"
+    ) || "All";
+
+
+    // Find the matching county, year, and species.
+    const matchingRecords = allData.filter(row =>
+        String(row.State).trim() === selectedState.trim() &&
+        String(row.County).trim() === selectedCounty.trim() &&
+        String(row["Data Year"]).trim() === selectedYear.trim() &&
+        String(row["Species Type"]).trim() === selectedSpecies.trim()
+    );
+
+
+    const content = document.getElementById("county-overview-content");
+    const heading = document.getElementById("county-overview-heading");
+
+
+    // Display a message if the selected combination has no data.
+    if (matchingRecords.length === 0) {{
+        content.innerHTML = `
+            <div class="county-overview-message">
+                No county data was found for the selected filters.
+                Please check the state, county, year, and species selections.
+            </div>
+        `;
+        return;
+    }}
+
+
+  // The Python section has already aggregated the data by county.
+  const county = matchingRecords[0];
+
+  const netIntakes = Number(county.net_intakes) || 0;
+  const liveOutcomes = Number(county.live_outcomes) || 0;
+  const transfersIn = Number(county.transfers_in) || 0;
+  const transfersOut = Number(county.transfers_out) || 0;
+
+  const ratio = netIntakes > 0 && liveOutcomes > 0
+      ? {{
+          intake: netIntakes / Math.min(netIntakes, liveOutcomes),
+          outcome: liveOutcomes / Math.min(netIntakes, liveOutcomes)
+        }}
+      : null;
+
+
+  // Format numbers for display.
+  function formatNumber(value) {{
+      return Math.round(value).toLocaleString("en-US");
+  }}
+
+  function formatRatio(value) {{
+      return value === null
+          ? "N/A"
+          : value.intake.toFixed(2).replace(/\.?0+$/, "") + " : " +
+            value.outcome.toFixed(2).replace(/\.?0+$/, "");
+  }}
+
+
+    // County heading.
+    heading.innerHTML = `
+        <h2>County Overview</h2>
+        <p>
+            <strong>${{selectedCounty}}, ${{selectedState}}</strong>
+            &nbsp;|&nbsp; ${{selectedYear}}
+            &nbsp;|&nbsp; ${{selectedSpecies}}
+        </p>
+    `;
+
+
+    // KPI cards.
+    content.innerHTML = `
+        <div class="county-kpi-grid">
+
+            <div class="county-kpi">
+                <div class="county-kpi-label">Net Live Intakes</div>
+                <div class="county-kpi-value" id="kpi-intakes"></div>
+                <div class="county-kpi-note">
+                    Excludes animals transferred into shelters from other
+                    organizations. Transfers in are reported separately below.
+                </div>
+            </div>
+
+            <div class="county-kpi">
+                <div class="county-kpi-label">Live Outcomes</div>
+                <div class="county-kpi-value" id="kpi-outcomes"></div>
+            </div>
+
+            <div class="county-kpi">
+                <div class="county-kpi-label">Intake-to-Outcome Ratio</div>
+                <div class="county-kpi-value" id="kpi-ratio"></div>
+                <div class="county-kpi-note">
+                    Net live intakes compared with live outcomes.
+                </div>
+            </div>
+
+            <div class="county-kpi">
+                <div class="county-kpi-label">Transfers In</div>
+                <div class="county-kpi-value" id="kpi-transfers-in"></div>
+            </div>
+
+            <div class="county-kpi">
+                <div class="county-kpi-label">Transfers Out</div>
+                <div class="county-kpi-value" id="kpi-transfers-out"></div>
+            </div>
+
+        </div>
+
+        <div class="county-chart-card">
+            <div class="county-chart-title">
+                Net Live Intakes vs. Live Outcomes
+            </div>
+
+            <div class="county-chart-subtitle">
+                County totals for the selected year and species.
+            </div>
+
+            <div id="county-comparison-chart"></div>
+        </div>
+    `;
+
+
+    // Fill the KPI cards.
+    document.getElementById("kpi-intakes").textContent =
+        formatNumber(netIntakes);
+
+    document.getElementById("kpi-outcomes").textContent =
+        formatNumber(liveOutcomes);
+
+    document.getElementById("kpi-ratio").textContent =
+        formatRatio(ratio);
+
+    document.getElementById("kpi-transfers-in").textContent =
+        formatNumber(transfersIn);
+
+    document.getElementById("kpi-transfers-out").textContent =
+        formatNumber(transfersOut);
+
+
+    // Build the intake vs. outcome comparison chart.
+    const maximum = Math.max(netIntakes, liveOutcomes, 1);
+
+    const intakeWidth = (netIntakes / maximum) * 100;
+    const outcomeWidth = (liveOutcomes / maximum) * 100;
+
+    document.getElementById("county-comparison-chart").innerHTML = `
+
+        <div class="county-bar-row">
+            <div class="county-bar-label">Net Live Intakes</div>
+            <div class="county-bar-track">
+                <div class="county-bar county-bar-intakes"
+                     style="width: ${{intakeWidth}}%;">
+                </div>
+            </div>
+            <div class="county-bar-value">
+                ${{formatNumber(netIntakes)}}
+            </div>
+        </div>
+
+        <div class="county-bar-row">
+            <div class="county-bar-label">Live Outcomes</div>
+            <div class="county-bar-track">
+                <div class="county-bar county-bar-outcomes"
+                     style="width: ${{outcomeWidth}}%;">
+                </div>
+            </div>
+            <div class="county-bar-value">
+                ${{formatNumber(liveOutcomes)}}
+            </div>
+        </div>
+
+    `;
+
+}})();
+</script>
+"""))
+
+#| echo: false
+
+import numpy as np
+import pandas as pd
+import json
+
+# --------------------------------------------------
+# 1. Identify the per-capita income column
+# --------------------------------------------------
+
+income_columns = [
+    col for col in df.columns
+    if "percapitapersonalincome" in normalize_column(col)
+]
+
+if not income_columns:
+    raise ValueError(
+        "Could not find the Per Capita Personal Income column."
+    )
+
+income_column = income_columns[0]
+
+
+# --------------------------------------------------
+# 2. Create one income record per county and year
+# --------------------------------------------------
+
+income_lookup = df[
+    ["State", "County", "Data Year", income_column]
+].copy()
+
+income_lookup[income_column] = pd.to_numeric(
+    income_lookup[income_column].astype(str).str.replace(
+        r"[$,]", "", regex=True
+    ),
+    errors="coerce"
+)
+
+income_lookup = (
+    income_lookup
+    .groupby(
+        ["State", "County", "Data Year"],
+        as_index=False
+    )[income_column]
+    .mean()
+    .rename(columns={
+        income_column: "per_capita_income"
+    })
+    .dropna(subset=["per_capita_income"])
+)
+
+
+# --------------------------------------------------
+# 3. Assign income quartiles
+# --------------------------------------------------
+
+income_lookup["income_rank"] = (
+    income_lookup["per_capita_income"].rank(method="first")
+)
+
+income_lookup["income_quartile"] = pd.qcut(
+    income_lookup["income_rank"],
+    4,
+    labels=["Q1", "Q2", "Q3", "Q4"]
+).astype(str)
+
+quartile_lookup = income_lookup[
+    ["State", "County", "Data Year", "income_quartile"]
+].copy()
+
+
+# --------------------------------------------------
+# 4. Prepare county-level shelter data
+# --------------------------------------------------
+
+metric_names = {
+    "net_intakes": "Live Intakes Net",
+    "live_outcomes": "Live Outcomes"
+}
+
+benchmark_data = []
+
+for species in ["All", "Canine", "Feline"]:
+
+    selected_columns = {
+        metric: find_metric_column(species, column_name)
+        for metric, column_name in metric_names.items()
+    }
+
+    working_df = df[
+        ["State", "County", "Data Year"] +
+        list(selected_columns.values())
+    ].copy()
+
+    for column in selected_columns.values():
+        working_df[column] = pd.to_numeric(
+            working_df[column],
+            errors="coerce"
+        ).fillna(0)
+
+    working_df["Species Type"] = species
+
+    # Aggregate shelter records to county level.
+    county_data = (
+        working_df
+        .groupby(
+            ["State", "County", "Data Year", "Species Type"],
+            as_index=False
+        )[list(selected_columns.values())]
+        .sum()
+    )
+
+    county_data = county_data.rename(columns={
+        selected_columns["net_intakes"]: "net_intakes",
+        selected_columns["live_outcomes"]: "live_outcomes"
+    })
+
+    # Attach each county's income quartile.
+    county_data = county_data.merge(
+        quartile_lookup,
+        on=["State", "County", "Data Year"],
+        how="inner"
+    )
+
+    # Calculate benchmarking measures.
+    county_data["intake_surplus"] = (
+        county_data["net_intakes"] -
+        county_data["live_outcomes"]
+    )
+
+    county_data["intake_to_outcome_ratio"] = np.where(
+        county_data["live_outcomes"] > 0,
+        county_data["net_intakes"] /
+        county_data["live_outcomes"],
+        np.nan
+    )
+
+    # Make missing values JSON-compatible.
+    county_data = county_data.astype(object).where(
+        pd.notna(county_data), None
+    )
+
+    benchmark_data.extend(
+        county_data.to_dict(orient="records")
+    )
+
+
+# --------------------------------------------------
+# 5. Convert the data to JSON
+# --------------------------------------------------
+
+benchmark_json = json.dumps(
+    benchmark_data,
+    default=str
+)
+
+benchmark_json = (
+    benchmark_json
+    .replace("<", "\\u003c")
+    .replace(">", "\\u003e")
+    .replace("&", "\\u0026")
+)
+
+
+# --------------------------------------------------
+# 6. Create the new benchmarking chart
+# --------------------------------------------------
+
+income_chart_html = """
+
+<style>
+
+.income-benchmark {
+    margin: 30px 0 40px 0;
+    font-family: inherit;
+}
+
+.income-chart-card {
+    border: 1px solid #e1e4e8;
+    border-radius: 9px;
+    padding: 20px;
+    margin-top: 15px;
+}
+
+.income-chart-heading {
+    font-size: 18px;
+    font-weight: 650;
+    margin-bottom: 6px;
+}
+
+.income-chart-description {
+    font-size: 13px;
+    color: #666;
+    line-height: 1.5;
+    margin-bottom: 18px;
+}
+
+.income-chart-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
+    flex-wrap: wrap;
+}
+
+.income-chart-controls label {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.income-chart-controls select {
+    padding: 8px 12px;
+    border: 1px solid #d5d9dd;
+    border-radius: 6px;
+    font-size: 13px;
+    background: white;
+}
+
+.income-benchmark-kpis {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin: 18px 0;
+}
+
+.income-benchmark-kpi {
+    background: #f5f6f7;
+    border: 1px solid #e1e4e8;
+    border-radius: 8px;
+    padding: 14px;
+    min-width: 0;
+}
+
+.income-benchmark-kpi-label {
+    font-size: 12px;
+    color: #666;
+    margin-bottom: 8px;
+}
+
+.income-benchmark-kpi-value {
+    font-size: 23px;
+    font-weight: 650;
+    color: #20252b;
+    overflow-wrap: anywhere;
+}
+
+.income-chart-wrap {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.income-chart-wrap svg {
+    width: 100%;
+    min-width: 550px;
+    height: auto;
+}
+
+.income-chart-legend {
+    display: flex;
+    gap: 20px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    margin-top: 12px;
+}
+
+.income-legend-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-right: 6px;
+    background: #5F72C7;
+}
+
+.income-legend-selected {
+    background: #E6A817;
+    border: 1px solid #9B6900;
+}
+
+.income-legend-shelter {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-right: 6px;
+    background: #E6A817;
+    clip-path: polygon(
+        50% 0,
+        100% 42%,
+        88% 42%,
+        88% 100%,
+        12% 100%,
+        12% 42%,
+        0 42%
+    );
+}
+
+.income-chart-note {
+    font-size: 12px;
+    color: #666;
+    line-height: 1.5;
+    margin-top: 16px;
+}
+
+.income-chart-message {
+    padding: 15px;
+    background: #f5f6f7;
+    border-radius: 8px;
+    color: #555;
+    font-size: 14px;
+}
+
+@media (max-width: 650px) {
+    .income-benchmark-kpis {
+        grid-template-columns: 1fr;
+    }
+
+    .income-chart-card {
+        padding: 12px;
+    }
+}
+
+</style>
+
+
+<div class="income-benchmark">
+
+    <div class="income-chart-card">
+
+        <div class="income-chart-heading">
+            Income-Based Benchmarking
+        </div>
+
+        <div class="income-chart-description">
+            Compare your shelter's results and your county's
+            results with other counties in the same income quartile.
+        </div>
+
+        <div class="income-chart-controls">
+
+            <label for="income-measure-select">
+                Outcome measure:
+            </label>
+
+            <select id="income-measure-select">
+                <option value="ratio">
+                    Intake-to-Outcome Ratio
+                </option>
+                <option value="surplus">
+                    Intake Surplus
+                </option>
+            </select>
+
+        </div>
+
+        <div id="income-quartile-label"></div>
+
+        <div class="income-benchmark-kpis">
+
+            <div class="income-benchmark-kpi">
+                <div class="income-benchmark-kpi-label">
+                    Your Shelter
+                </div>
+                <div class="income-benchmark-kpi-value"
+                     id="income-shelter-value">
+                </div>
+            </div>
+
+            <div class="income-benchmark-kpi">
+                <div class="income-benchmark-kpi-label">
+                    Selected County
+                </div>
+                <div class="income-benchmark-kpi-value"
+                     id="income-county-value">
+                </div>
+            </div>
+
+            <div class="income-benchmark-kpi">
+                <div class="income-benchmark-kpi-label">
+                    Quartile Median
+                </div>
+                <div class="income-benchmark-kpi-value"
+                     id="income-median-value">
+                </div>
+            </div>
+
+        </div>
+
+        <div id="income-chart-container"
+             class="income-chart-wrap">
+
+            <div class="income-chart-message">
+                Loading income benchmarking data...
+            </div>
+
+        </div>
+
+        <div class="income-chart-legend">
+
+            <span>
+                <span class="income-legend-dot"></span>
+                Other counties
+            </span>
+
+            <span>
+                <span class="income-legend-dot income-legend-selected"></span>
+                Selected county
+            </span>
+
+            <span>
+                <span class="income-legend-shelter"></span>
+                Your shelter
+            </span>
+
+        </div>
+
+        <div class="income-chart-note">
+            The vertical reference line represents the median
+            for counties in the selected income quartile.
+            The shelter marker is based on figures entered on
+            the input page. County-level figures are aggregated
+            from the dataset. Income is used as contextual
+            information, not as evidence of causation.
+        </div>
+
+    </div>
+
+</div>
+
+
+<script id="income-benchmark-data" type="application/json">
+__BENCHMARK_JSON__
+</script>
+
+
+<script>
+
+(function() {
+
+    const allData = JSON.parse(
+        document.getElementById("income-benchmark-data").textContent
+    );
+
+    const params = new URLSearchParams(window.location.search);
+
+    function getParameter(...names) {
+        for (const name of names) {
+            const value = params.get(name);
+            if (value !== null && value !== "") return value;
+        }
+        return "";
+    }
+
+    const selectedState = getParameter("State", "state");
+    const selectedCounty = getParameter("County", "county");
+    const selectedYear = getParameter("Data Year", "DataYear", "year");
+
+    const selectedSpecies = getParameter(
+        "Species Type", "SpeciesType", "species"
+    ) || "All";
+
+
+    // Retrieve the shelter figures entered on the input page.
+    const shelterMetrics = JSON.parse(
+        sessionStorage.getItem("shelterMetrics") || "{}"
+    );
+
+    const shelterIntake = Number(
+        shelterMetrics["User Total Live Intake"]
+    );
+
+    const shelterOutcomes = Number(
+        shelterMetrics["User Total Live Outcomes"]
+    );
+
+    const shelterTransfersIn = Number(
+        shelterMetrics["User Total Transfers In"] || 0
+    );
+
+    // County net live intakes exclude transfers in.
+    // Subtract transfers in from the entered total to use
+    // the same definition for the shelter comparison.
+    const shelterNetIntakes = shelterIntake - shelterTransfersIn;
+
+    const shelterHasData =
+        Number.isFinite(shelterIntake) &&
+        Number.isFinite(shelterOutcomes) &&
+        shelterIntake >= 0 &&
+        shelterOutcomes >= 0 &&
+        shelterNetIntakes >= 0;
+
+
+    // Get county records for the selected year and species.
+    const countyRecords = allData.filter(row =>
+        String(row["Data Year"]).trim() === selectedYear.trim() &&
+        String(row["Species Type"]).trim() === selectedSpecies.trim()
+    );
+
+
+    const chartContainer = document.getElementById(
+        "income-chart-container"
+    );
+
+    const measureSelect = document.getElementById(
+        "income-measure-select"
+    );
+
+
+    // Format values for display.
+    function formatValue(value, measure) {
+
+        if (value === null || !Number.isFinite(value)) {
+            return "N/A";
+        }
+
+        if (measure === "surplus") {
+            return Math.round(value).toLocaleString("en-US");
+        }
+
+        return value.toFixed(2);
+    }
+
+
+    // Find the selected county.
+    const normalizeName = value =>
+        String(value ?? "").trim().toLowerCase();
+
+    const selectedCountyRecord = countyRecords.find(row =>
+        normalizeName(row.State) === normalizeName(selectedState) &&
+        normalizeName(row.County) === normalizeName(selectedCounty)
+    );
+
+
+    if (!selectedCountyRecord) {
+
+        chartContainer.innerHTML = `
+            <div class="income-chart-message">
+                The selected county could not be found in the
+                income benchmarking data for these selections.
+            </div>
+        `;
+
+        return;
+    }
+
+
+    const selectedQuartile = selectedCountyRecord.income_quartile;
+
+    document.getElementById("income-quartile-label").innerHTML = `
+        <div class="income-chart-description">
+            Your county belongs to
+            <strong>${selectedQuartile}</strong>
+            of the county income distribution.
+        </div>
+    `;
+
+
+    function renderIncomeChart() {
+
+        const measure = measureSelect.value;
+
+        const measureKey = measure === "ratio"
+            ? "intake_to_outcome_ratio"
+            : "intake_surplus";
+
+
+        // Only show counties in the selected income quartile.
+        const records = countyRecords.filter(row =>
+            row.income_quartile === selectedQuartile &&
+            row[measureKey] !== null &&
+            row[measureKey] !== undefined &&
+            Number.isFinite(Number(row[measureKey]))
+        );
+
+
+        const values = records.map(row => Number(row[measureKey]));
+
+        if (values.length === 0) {
+
+            chartContainer.innerHTML = `
+                <div class="income-chart-message">
+                    No benchmarking data is available for this
+                    income quartile and outcome measure.
+                </div>
+            `;
+
+            return;
+        }
+
+
+        // Calculate the quartile median.
+        const sortedValues = [...values].sort((a, b) => a - b);
+
+        const middle = Math.floor(sortedValues.length / 2);
+
+        const median = sortedValues.length % 2 === 0
+            ? (sortedValues[middle - 1] + sortedValues[middle]) / 2
+            : sortedValues[middle];
+
+
+        // Get selected county and shelter values.
+        const countyValue = Number(
+            selectedCountyRecord[measureKey]
+        );
+
+        let shelterValue = null;
+
+        if (shelterHasData) {
+
+            if (measure === "ratio") {
+
+                if (shelterOutcomes > 0) {
+                    shelterValue = shelterNetIntakes / shelterOutcomes;
+                }
+
+            } else {
+
+                shelterValue = shelterNetIntakes - shelterOutcomes;
+
+            }
+        }
+
+
+        // Update the comparison cards.
+        document.getElementById("income-shelter-value").textContent =
+            formatValue(shelterValue, measure);
+
+        document.getElementById("income-county-value").textContent =
+            formatValue(countyValue, measure);
+
+        document.getElementById("income-median-value").textContent =
+            formatValue(median, measure);
+
+
+        // Include all markers when calculating the chart scale.
+        const chartValues = [...values, median];
+
+        if (Number.isFinite(countyValue)) {
+            chartValues.push(countyValue);
+        }
+
+        if (shelterValue !== null && Number.isFinite(shelterValue)) {
+            chartValues.push(shelterValue);
+        }
+
+        let minimum = Math.min(...chartValues);
+        let maximum = Math.max(...chartValues);
+
+        if (minimum === maximum) {
+            minimum -= 0.5;
+            maximum += 0.5;
+        }
+
+        const padding = (maximum - minimum) * 0.10;
+
+        minimum -= padding;
+        maximum += padding;
+
+
+        // Chart dimensions.
+        const width = 900;
+        const height = 260;
+
+        const left = 85;
+        const right = 35;
+        const plotWidth = width - left - right;
+
+
+        function xPosition(value) {
+            return left +
+                ((value - minimum) / (maximum - minimum)) * plotWidth;
+        }
+
+
+        // Create axis labels and grid lines.
+        let gridLines = "";
+
+        for (let i = 0; i <= 5; i++) {
+
+            const value = minimum +
+                (maximum - minimum) * i / 5;
+
+            const x = xPosition(value);
+
+            gridLines += `
+                <line
+                    x1="${x}"
+                    y1="45"
+                    x2="${x}"
+                    y2="190"
+                    stroke="#e5e7eb"
+                    stroke-width="1"
+                />
+
+                <text
+                    x="${x}"
+                    y="215"
+                    text-anchor="middle"
+                    font-size="12"
+                    fill="#666"
+                >
+                    ${formatValue(value, measure)}
+                </text>
+            `;
+        }
+
+
+        // Draw other counties first.
+        let countyDots = "";
+
+        records.forEach((row, index) => {
+
+            const isSelected =
+                normalizeName(row.State) === normalizeName(selectedState) &&
+                normalizeName(row.County) === normalizeName(selectedCounty);
+
+            if (isSelected) return;
+
+            const value = Number(row[measureKey]);
+
+            // Spread dots vertically to make overlapping values visible.
+            const y = 112 + ((index % 7) - 3) * 9;
+
+            countyDots += `
+                <circle
+                    cx="${xPosition(value)}"
+                    cy="${y}"
+                    r="5"
+                    fill="#5F72C7"
+                    opacity="0.8"
+                    stroke="#FFFFFF"
+                    stroke-width="1"
+                />
+            `;
+        });
+
+
+        // Draw the quartile median reference line.
+        const medianLine = `
+            <line
+                x1="${xPosition(median)}"
+                y1="38"
+                x2="${xPosition(median)}"
+                y2="190"
+                stroke="#5F72C7"
+                stroke-width="2"
+                stroke-dasharray="5 4"
+            />
+        `;
+
+
+        // Highlight the selected county.
+        const countyMarker = `
+            <circle
+                cx="${xPosition(countyValue)}"
+                cy="65"
+                r="7"
+                fill="#E6A817"
+                stroke="#9B6900"
+                stroke-width="2"
+            />
+        `;
+
+
+        // Show the shelter's entered result as a yellow house.
+        let shelterMarker = "";
+
+        if (shelterValue !== null && Number.isFinite(shelterValue)) {
+
+            const x = xPosition(shelterValue);
+
+            shelterMarker = `
+                <path
+                    d="M ${x - 9} 146
+                    L ${x} 137
+                    L ${x + 9} 146
+                    V 157
+                    H ${x - 9}
+                    Z"
+                    fill="#E6A817"
+                    stroke="#9B6900"
+                    stroke-width="2"
+                    stroke-linejoin="round"
+                />
+
+                <text
+                    x="${x}"
+                    y="170"
+                    text-anchor="middle"
+                    font-size="11"
+                    font-weight="600"
+                    fill="#9B6900"
+                >
+                    Shelter
+                </text>
+            `;
+        }
+
+
+        // Assemble the chart.
+        chartContainer.innerHTML = `
+
+            <svg
+                viewBox="0 0 ${width} ${height}"
+                role="img"
+                aria-label="Distribution of county outcomes within
+                the selected income quartile"
+            >
+
+                ${gridLines}
+
+                <line
+                    x1="${left}"
+                    y1="190"
+                    x2="${width - right}"
+                    y2="190"
+                    stroke="#777"
+                />
+
+                ${countyDots}
+
+                ${medianLine}
+
+                ${countyMarker}
+
+                ${shelterMarker}
+
+                <text
+                    x="${xPosition(median)}"
+                    y="28"
+                    text-anchor="middle"
+                    font-size="12"
+                    font-weight="600"
+                    fill="#5F72C7"
+                >
+                    Median
+                </text>
+
+                <text
+                    x="${xPosition(countyValue)}"
+                    y="54"
+                    text-anchor="middle"
+                    font-size="11"
+                    font-weight="600"
+                    fill="#9B6900"
+                >
+                    County
+                </text>
+
+                <text
+                    x="${width / 2}"
+                    y="250"
+                    text-anchor="middle"
+                    font-size="13"
+                    fill="#444"
+                >
+                    ${measure === "ratio"
+                        ? "Intake-to-Outcome Ratio"
+                        : "Intake Surplus"}
+                </text>
+
+            </svg>
+        `;
+
+
+        if (shelterValue === null) {
+
+            chartContainer.innerHTML += `
+                <div class="income-chart-message">
+                    Your shelter's value could not be calculated.
+                    Check that intake and outcome figures were entered
+                    and that live outcomes are greater than zero
+                    for the ratio comparison.
+                </div>
+            `;
+        }
+
+    }
+
+
+    // Display the chart and allow the measure to be changed.
+    measureSelect.addEventListener("change", renderIncomeChart);
+
+    renderIncomeChart();
+
+})();
+
+</script>
+
+"""
+
+display(HTML(
+    income_chart_html.replace(
+        "__BENCHMARK_JSON__",
+        benchmark_json
+    )
+))
+
+
+import urllib.request
+from IPython.display import HTML, display
+from shapely.geometry import shape, mapping
+from shapely.ops import unary_union
+
+# --------------------------------------------------
+# 1. Create state FIPS lookup
+# --------------------------------------------------
+
+state_rows = [
+    ("Alabama", "AL", "01"),
+    ("Alaska", "AK", "02"),
+    ("Arizona", "AZ", "04"),
+    ("Arkansas", "AR", "05"),
+    ("California", "CA", "06"),
+    ("Colorado", "CO", "08"),
+    ("Connecticut", "CT", "09"),
+    ("Delaware", "DE", "10"),
+    ("District of Columbia", "DC", "11"),
+    ("Florida", "FL", "12"),
+    ("Georgia", "GA", "13"),
+    ("Hawaii", "HI", "15"),
+    ("Idaho", "ID", "16"),
+    ("Illinois", "IL", "17"),
+    ("Indiana", "IN", "18"),
+    ("Iowa", "IA", "19"),
+    ("Kansas", "KS", "20"),
+    ("Kentucky", "KY", "21"),
+    ("Louisiana", "LA", "22"),
+    ("Maine", "ME", "23"),
+    ("Maryland", "MD", "24"),
+    ("Massachusetts", "MA", "25"),
+    ("Michigan", "MI", "26"),
+    ("Minnesota", "MN", "27"),
+    ("Mississippi", "MS", "28"),
+    ("Missouri", "MO", "29"),
+    ("Montana", "MT", "30"),
+    ("Nebraska", "NE", "31"),
+    ("Nevada", "NV", "32"),
+    ("New Hampshire", "NH", "33"),
+    ("New Jersey", "NJ", "34"),
+    ("New Mexico", "NM", "35"),
+    ("New York", "NY", "36"),
+    ("North Carolina", "NC", "37"),
+    ("North Dakota", "ND", "38"),
+    ("Ohio", "OH", "39"),
+    ("Oklahoma", "OK", "40"),
+    ("Oregon", "OR", "41"),
+    ("Pennsylvania", "PA", "42"),
+    ("Rhode Island", "RI", "44"),
+    ("South Carolina", "SC", "45"),
+    ("South Dakota", "SD", "46"),
+    ("Tennessee", "TN", "47"),
+    ("Texas", "TX", "48"),
+    ("Utah", "UT", "49"),
+    ("Vermont", "VT", "50"),
+    ("Virginia", "VA", "51"),
+    ("Washington", "WA", "53"),
+    ("West Virginia", "WV", "54"),
+    ("Wisconsin", "WI", "55"),
+    ("Wyoming", "WY", "56")
+]
+
+state_fips = {}
+
+for name, abbreviation, code in state_rows:
+    state_fips[normalize_column(name)] = code
+    state_fips[normalize_column(abbreviation)] = code
+
+
+# --------------------------------------------------
+# 2. Prepare county name matching
+# --------------------------------------------------
+
+def normalize_county_name(value):
+
+    name = normalize_column(value)
+
+    # Remove common geographic suffixes.
+    for suffix in [
+        "county",
+        "parish",
+        "borough",
+        "municipality",
+        "censusarea"
+    ]:
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+
+    return name
+
+
+def get_state_fips(value):
+
+    state_name = normalize_column(value)
+
+    if state_name.isdigit():
+        return state_name.zfill(2)
+
+    return state_fips.get(state_name)
+
+
+# --------------------------------------------------
+# 3. Load U.S. county boundaries
+# --------------------------------------------------
+
+# County boundary GeoJSON used to draw the map.
+geojson_url = (
+    "https://raw.githubusercontent.com/plotly/datasets/"
+    "master/geojson-counties-fips.json"
+)
+
+with urllib.request.urlopen(geojson_url) as response:
+    county_geojson = json.loads(
+        response.read().decode("utf-8")
+    )
+
+# Combine county boundaries into one outline per state.
+state_geometries = {}
+
+for feature in county_geojson["features"]:
+
+    state_code = str(
+        feature["properties"]["STATE"]
+    ).zfill(2)
+
+    geometry = shape(feature["geometry"])
+
+    if state_code not in state_geometries:
+        state_geometries[state_code] = []
+
+    state_geometries[state_code].append(geometry)
+
+
+# Dissolve county polygons into state-level shapes.
+state_geojson = {
+    "type": "FeatureCollection",
+    "features": []
+}
+
+for state_code, geometries in state_geometries.items():
+
+    combined_geometry = unary_union(geometries)
+
+    state_geojson["features"].append({
+        "type": "Feature",
+        "id": state_code,
+        "properties": {"STATE": state_code},
+        "geometry": mapping(combined_geometry)
+    })
+
+
+# Convert state GeoJSON to JSON for JavaScript.
+state_geojson_json = json.dumps(state_geojson)
+
+
+for state_code, geometries in state_geometries.items():
+
+    combined_geometry = unary_union(geometries)
+
+    state_geojson["features"].append({
+        "type": "Feature",
+        "id": state_code,
+        "properties": {
+            "STATE": state_code
+        },
+        "geometry": mapping(combined_geometry)
+    })
+
+
+# Build a lookup connecting state and county names to FIPS.
+county_fips_lookup = {}
+ambiguous_counties = set()
+
+for feature in county_geojson["features"]:
+
+    properties = feature["properties"]
+
+    state_code = str(properties["STATE"]).zfill(2)
+    county_code = str(properties["COUNTY"]).zfill(3)
+
+    fips = state_code + county_code
+
+    # Ensure every map feature has a FIPS identifier.
+    feature["id"] = fips
+
+    county_name = properties["NAME"]
+    county_suffix = properties.get("LSAD", "")
+
+    possible_names = [
+        county_name,
+        str(county_name) + " " + str(county_suffix)
+    ]
+
+    for possible_name in possible_names:
+
+        normalized_name = normalize_county_name(
+            possible_name
+        )
+
+        key = (state_code, normalized_name)
+
+        if key in county_fips_lookup:
+            if county_fips_lookup[key] != fips:
+                ambiguous_counties.add(key)
+        else:
+            county_fips_lookup[key] = fips
+
+
+# Remove ambiguous names so they cannot be matched incorrectly.
+for key in ambiguous_counties:
+    county_fips_lookup.pop(key, None)
+
+# Manually map county records that need special handling.
+# These use the five-digit state + county FIPS code.
+county_fips_overrides = {
+    ("24", "baltimore"): "24510",
+    ("51", "bedford"): "51019",
+    ("51", "fairfax"): "51059",
+    ("51", "franklin"): "51067",
+    ("02", "juneaucityand"): "02110",
+    ("51", "richmond"): "51760",
+    ("02", "sitkacityand"): "02220",
+    ("29", "stlouis"): "29510"
+}
+
+
+# --------------------------------------------------
+# 4. Aggregate shelter data to county level
+# --------------------------------------------------
+
+map_records = []
+unmatched_counties = set()
+
+for species in ["All", "Canine", "Feline"]:
+
+    net_intakes_column = find_metric_column(
+        species, "Live Intakes Net"
+    )
+
+    live_outcomes_column = find_metric_column(
+        species, "Live Outcomes"
+    )
+
+    working_df = df[
+        [
+            "State",
+            "County",
+            "Data Year",
+            net_intakes_column,
+            live_outcomes_column
+        ]
+    ].copy()
+
+    # Convert the measures to numeric values.
+    for column in [
+        net_intakes_column,
+        live_outcomes_column
+    ]:
+        working_df[column] = pd.to_numeric(
+            working_df[column],
+            errors="coerce"
+        ).fillna(0)
+
+    # Aggregate shelter records by county and year.
+    county_data = (
+        working_df
+        .groupby(
+            ["State", "County", "Data Year"],
+            as_index=False
+        )[
+            [
+                net_intakes_column,
+                live_outcomes_column
+            ]
+        ]
+        .sum()
+    )
+
+    county_data = county_data.rename(columns={
+        net_intakes_column: "net_intakes",
+        live_outcomes_column: "live_outcomes"
+    })
+
+    # Match each county to its geographic FIPS code.
+    for _, row in county_data.iterrows():
+
+        state_code = get_state_fips(row["State"])
+
+        county_name = normalize_county_name(
+            row["County"]
+        )
+
+        fips = None
+
+        if state_code:
+            # Check manual exceptions first.
+            fips = county_fips_overrides.get(
+                (state_code, county_name)
+            )
+
+            # If there is no exception, use the regular lookup.
+            if not fips:
+                fips = county_fips_lookup.get(
+                    (state_code, county_name)
+                )
+
+        if not fips:
+            unmatched_counties.add(
+                str(row["County"]) + ", " + str(row["State"])
+            )
+            continue
+
+        net_intakes = float(row["net_intakes"])
+        live_outcomes = float(row["live_outcomes"])
+
+        # Calculate the two map measures.
+        intake_surplus = net_intakes - live_outcomes
+
+        if live_outcomes > 0:
+            intake_to_outcome_ratio = (
+                net_intakes / live_outcomes
+            )
+        else:
+            intake_to_outcome_ratio = None
+
+        # Standardize the year for JavaScript filtering.
+        year_number = pd.to_numeric(
+            row["Data Year"],
+            errors="coerce"
+        )
+
+        year_value = (
+            str(int(year_number))
+            if pd.notna(year_number)
+            else str(row["Data Year"])
+        )
+
+        map_records.append({
+            "state": str(row["State"]),
+            "county": str(row["County"]),
+            "year": year_value,
+            "species": species,
+            "fips": fips,
+            "net_intakes": net_intakes,
+            "live_outcomes": live_outcomes,
+            "intake_surplus": intake_surplus,
+            "intake_to_outcome_ratio": (
+                intake_to_outcome_ratio
+            )
+        })
+
+
+# --------------------------------------------------
+# 5. Convert map data to JSON
+# --------------------------------------------------
+
+map_data_json = json.dumps(
+    map_records,
+    allow_nan=False
+)
+
+map_data_json = (
+    map_data_json
+    .replace("<", "\\u003c")
+    .replace(">", "\\u003e")
+    .replace("&", "\\u0026")
+)
+
+county_geojson_json = json.dumps(county_geojson)
+
+county_geojson_json = (
+    county_geojson_json
+    .replace("<", "\\u003c")
+    .replace(">", "\\u003e")
+    .replace("&", "\\u0026")
+)
+
+
+# --------------------------------------------------
+# 6. Create the Geographic Comparison map
+# --------------------------------------------------
+
+geographic_map_html = """
+
+<style>
+
+.geographic-map-section {
+    margin: 30px 0 40px 0;
+    font-family: inherit;
+}
+
+.geographic-map-card {
+    background: #FFFFFF;
+    border-radius: 10px;
+    padding: 20px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.geographic-map-heading {
+    font-size: 18px;
+    font-weight: 650;
+    margin-bottom: 6px;
+}
+
+.geographic-map-description {
+    font-size: 13px;
+    color: #666;
+    line-height: 1.5;
+    margin-bottom: 18px;
+}
+
+.geographic-map-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.geographic-map-controls label {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.geographic-map-controls select {
+    padding: 8px 12px;
+    border: 1px solid #d5d9dd;
+    border-radius: 6px;
+    font-size: 13px;
+    background: white;
+}
+
+.geographic-map-summary {
+    font-size: 12px;
+    color: #666;
+    margin-bottom: 8px;
+}
+
+#geographic-map {
+    width: 100%;
+    min-height: 520px;
+}
+
+.geographic-map-note {
+    font-size: 12px;
+    color: #666;
+    line-height: 1.5;
+    margin-top: 12px;
+}
+
+.geographic-map-message {
+    padding: 15px;
+    background: #F2F3F5;
+    border-radius: 8px;
+    color: #555;
+    font-size: 14px;
+}
+
+@media (max-width: 600px) {
+    .geographic-map-card {
+        padding: 12px;
+    }
+
+    #geographic-map {
+        min-height: 400px;
+    }
+}
+
+</style>
+
+
+<div class="geographic-map-section">
+
+    <div class="geographic-map-card">
+
+        <div class="geographic-map-heading">
+            Geographic Comparison
+        </div>
+
+        <div class="geographic-map-description">
+            Explore county-level shelter intake and outcome
+            patterns across the United States.
+        </div>
+
+        <div class="geographic-map-controls">
+
+            <label for="geographic-measure-select">
+                Outcome measure:
+            </label>
+
+            <select id="geographic-measure-select">
+                <option value="ratio">
+                    Intake-to-Outcome Ratio
+                </option>
+
+                <option value="surplus">
+                    Intake Surplus
+                </option>
+            </select>
+
+            <button
+                id="geographic-view-toggle"
+                type="button"
+                class="geographic-view-button"
+            >
+                State View
+            </button>
+
+        </div>
+
+        <div
+            id="geographic-map-summary"
+            class="geographic-map-summary">
+        </div>
+
+        <div id="geographic-map">
+            <div class="geographic-map-message">
+                Loading county map...
+            </div>
+        </div>
+
+        <div class="geographic-map-note">
+            Each county represents the combined shelter records
+            available for the selected year and species.
+            Net live intakes exclude transfers in. Counties without
+            available records are not assigned a value.
+            The selected county is outlined in yellow.
+        </div>
+
+    </div>
+
+</div>
+
+
+<script type="application/json" id="geographic-map-data">
+__MAP_DATA_JSON__
+</script>
+
+<script type="application/json" id="county-geojson-data">
+__COUNTY_GEOJSON_JSON__
+</script>
+
+<script type="application/json" id="state-geojson-data">
+__STATE_GEOJSON_JSON__
+</script>
+
+
+<script>
+
+(function() {
+
+    const mapData = JSON.parse(
+        document.getElementById(
+            "geographic-map-data"
+        ).textContent
+    );
+
+    const countyGeoJSON = JSON.parse(
+        document.getElementById(
+            "county-geojson-data"
+        ).textContent
+    );
+
+    const stateGeoJSON = JSON.parse(
+        document.getElementById(
+            "state-geojson-data"
+        ).textContent
+    );
+
+    const mapContainer = document.getElementById(
+        "geographic-map"
+    );
+
+    const summary = document.getElementById(
+        "geographic-map-summary"
+    );
+
+    const measureSelect = document.getElementById(
+        "geographic-measure-select"
+    );
+
+
+    // Read the selections from the input page URL.
+    const params = new URLSearchParams(
+        window.location.search
+    );
+
+    function getParameter(...names) {
+
+        for (const name of names) {
+
+            const value = params.get(name);
+
+            if (value !== null && value !== "") {
+                return value;
+            }
+        }
+
+        return "";
+    }
+
+    const selectedState = getParameter(
+        "State", "state"
+    );
+
+    const selectedCounty = getParameter(
+        "County", "county"
+    );
+
+    const selectedYear = getParameter(
+        "Data Year", "DataYear", "year"
+    );
+
+    const selectedSpecies = getParameter(
+        "Species Type", "SpeciesType", "species"
+    ) || "All";
+
+
+    // Keep only the selected year and species.
+    const filteredData = mapData.filter(row =>
+        String(row.year) === String(selectedYear) &&
+        String(row.species) === String(selectedSpecies)
+    );
+
+
+    // Format numbers for hover details.
+    function formatNumber(value) {
+
+        return Number(value).toLocaleString(
+            "en-US",
+            { maximumFractionDigits: 0 }
+        );
+    }
+
+    // Track whether the map is showing the selected state.
+    let isStateView = false;
+
+
+    // Draw the map.
+    function renderGeographicMap() {
+
+        const measure = measureSelect.value;
+
+        if (filteredData.length === 0) {
+
+            mapContainer.innerHTML = `
+                <div class="geographic-map-message">
+                    No county data is available for the
+                    selected year and species.
+                </div>
+            `;
+
+            summary.textContent = "";
+            return;
+        }
+
+
+        const selectedMeasure =
+            measure === "ratio"
+                ? "intake_to_outcome_ratio"
+                : "intake_surplus";
+
+        const rows = filteredData.filter(row =>
+            row[selectedMeasure] !== null &&
+            Number.isFinite(row[selectedMeasure])
+        );
+
+
+        if (rows.length === 0) {
+
+            mapContainer.innerHTML = `
+                <div class="geographic-map-message">
+                    No valid values are available for this
+                    measure and selection.
+                </div>
+            `;
+
+            return;
+        }
+
+
+        // Find the selected county for its outline.
+        const selectedRecord = rows.find(row =>
+            row.state.toLowerCase() ===
+                selectedState.toLowerCase() &&
+            row.county.toLowerCase() ===
+                selectedCounty.toLowerCase()
+        );
+
+        // Show all counties by default, or only the selected state
+        // when State View is active.
+        const mapRows = isStateView && selectedRecord
+            ? rows.filter(row =>
+                row.state.toLowerCase() ===
+                selectedState.toLowerCase()
+            )
+            : rows;
+
+        // Show all state outlines by default, or only the
+        // selected state outline when State View is active.
+        const stateFeatures = isStateView && selectedRecord
+            ? stateGeoJSON.features.filter(feature =>
+                feature.id === selectedRecord.fips.substring(0, 2)
+            )
+            : stateGeoJSON.features;
+
+
+        // Set the map's color scale.
+        let colorScale;
+        let colorTitle;
+        let hoverMeasure;
+
+        if (measure === "ratio") {
+
+            colorScale = [
+                [0, "#5F72C7"],
+                [0.2, "#F2F3F5"],
+                [1, "#E6A817"]
+            ];
+
+            colorTitle = "Intake-to-Outcome Ratio";
+
+            hoverMeasure = (
+                "Intake-to-Outcome Ratio: %{z:.2f}"
+            );
+
+        } else {
+
+            colorScale = [
+                [0, "#5F72C7"],
+                [0.5, "#F2F3F5"],
+                [1, "#E6A817"]
+            ];
+
+            colorTitle = "Intake Surplus";
+
+            hoverMeasure = (
+                "Intake Surplus: %{z:,.0f}"
+            );
+        }
+
+
+        // Main county map.
+        const countyTrace = {
+
+            type: "choropleth",
+
+            geojson: countyGeoJSON,
+
+            featureidkey: "id",
+
+            locations: mapRows.map(row => row.fips),
+
+            z: mapRows.map(row => row[selectedMeasure]),
+
+            colorscale: colorScale,
+
+            zmin: measure === "ratio" ? 0 : -4000,
+            zmax: measure === "ratio" ? 5 : 4000,
+            zmid: measure === "ratio" ? 1 : 0,
+
+            marker: {
+                line: {
+                    color: "#FFFFFF",
+                    width: 0.35
+                }
+            },
+
+            colorbar: {
+                title: {
+                    text: colorTitle
+                },
+                thickness: 14,
+                len: 0.75
+            },
+
+            customdata: mapRows.map(row => [
+                row.county,
+                row.state,
+                row.net_intakes,
+                row.live_outcomes
+            ]),
+
+            hovertemplate:
+                "<b>%{customdata[0]}, %{customdata[1]}</b><br>" +
+                "Net Live Intakes: %{customdata[2]:,.0f}<br>" +
+                "Live Outcomes: %{customdata[3]:,.0f}<br>" +
+                hoverMeasure +
+                "<extra></extra>"
+        };
+
+
+        const traces = [countyTrace];
+
+        // Draw state outlines above the county boundaries.
+        traces.push({
+            type: "choropleth",
+            geojson: stateGeoJSON,
+            featureidkey: "id",
+            locations: stateFeatures.map(
+                feature => feature.id
+            ),
+
+            z: stateFeatures.map(() => 0),
+            zmin: 0,
+            zmax: 1,
+            colorscale: [
+                [0, "rgba(0,0,0,0)"],
+                [1, "rgba(0,0,0,0)"]
+            ],
+            showscale: false,
+            marker: {
+                line: {
+                    color: "#777777",
+                    width: 0.8
+                }
+            },
+            hoverinfo: "skip"
+        });
+
+
+        // Add a yellow outline around the selected county.
+        if (selectedRecord) {
+
+            traces.push({
+
+                type: "choropleth",
+
+                geojson: countyGeoJSON,
+
+                featureidkey: "id",
+
+                locations: [selectedRecord.fips],
+
+                z: [0],
+
+                zmin: 0,
+                zmax: 1,
+
+                colorscale: [
+                    [0, "rgba(0,0,0,0)"],
+                    [1, "rgba(0,0,0,0)"]
+                ],
+
+                showscale: false,
+
+                marker: {
+                    line: {
+                        color: "#E6A817",
+                        width: 2
+                    }
+                },
+
+                hoverinfo: "skip"
+            });
+        }
+
+
+        // Update the information above the map.
+        if (selectedRecord) {
+
+            summary.textContent =
+                "Showing " + selectedYear +
+                " · " + selectedSpecies +
+                " · " + rows.length +
+                " counties with data. " +
+                "Selected county: " +
+                selectedCounty + ", " +
+                selectedState + ".";
+
+        } else {
+
+            summary.textContent =
+                "Showing " + selectedYear +
+                " · " + selectedSpecies +
+                " · " + rows.length +
+                " counties with data. " +
+                "The selected county could not be highlighted.";
+        }
+
+
+        const layout = {
+
+            height: 570,
+
+            margin: {
+                l: 0,
+                r: 0,
+                t: 5,
+                b: 0
+            },
+
+            paper_bgcolor: "#FFFFFF",
+
+            geo: {
+                scope: "usa",
+
+                fitbounds: isStateView
+                    ? "locations"
+                    : false,
+
+                projection: {
+                    type: "albers usa"
+                },
+
+                showlakes: true,
+                lakecolor: "#FFFFFF",
+                bgcolor: "#FFFFFF"
+            },
+
+            uirevision: isStateView
+                ? "state-view"
+                : "us-view"
+        };
+
+
+        const config = {
+            responsive: true,
+            displayModeBar: false
+        };
+
+
+        window.Plotly.react(
+            mapContainer,
+            traces,
+            layout,
+            config
+        ).then(() => {
+            // Remove the loading message after the map renders.
+            mapContainer
+                .querySelector(".geographic-map-message")
+                ?.remove();
+        });
+
+    }
+
+
+    // Allow the viewer to change the map measure.
+    measureSelect.addEventListener(
+        "change",
+        renderGeographicMap
+    );
+
+    // Allow the viewer to toggle between U.S. and state views.
+    const viewToggle = document.getElementById(
+        "geographic-view-toggle"
+    );
+
+    viewToggle.addEventListener("click", () => {
+
+        // Switch between the two map views.
+        isStateView = !isStateView;
+
+        // Update the button label.
+        viewToggle.textContent = isStateView
+            ? "U.S. View"
+            : "State View";
+
+        // Redraw the map.
+        renderGeographicMap();
+
+    });
+
+    // Temporarily disable AMD detection so Plotly
+    // exposes itself as window.Plotly.
+    const originalDefine = window.define;
+
+    window.define = undefined;
+
+    const plotlyScript = document.createElement("script");
+
+    plotlyScript.src =
+        "https://cdn.plot.ly/plotly-2.35.2.min.js";
+
+    plotlyScript.onload = function() {
+        // Restore the original AMD loader.
+        window.define = originalDefine;
+
+        console.log("Plotly loaded:", typeof window.Plotly);
+
+        renderGeographicMap();
+    };
+
+    plotlyScript.onerror = function() {
+
+        // Restore the original AMD loader if loading fails.
+        window.define = originalDefine;
+
+        mapContainer.innerHTML =
+            "Unable to load the mapping library. Please refresh the page.";
+
+    };
+
+    document.head.appendChild(plotlyScript);
+
+})();
+
+</script>
+
+"""
+
+# Display the map.
+display(HTML(
+    geographic_map_html
+    .replace("__MAP_DATA_JSON__", map_data_json)
+    .replace(
+        "__COUNTY_GEOJSON_JSON__",
+        county_geojson_json
+    )
+    .replace(
+        "__STATE_GEOJSON_JSON__",
+        state_geojson_json
+    )
+))
+
+# Report any county names that could not be matched.
+if unmatched_counties:
+
+    print(
+        "County mapping note: The following county records "
+        "could not be matched to map boundaries:"
+    )
+
+    for county in sorted(unmatched_counties):
+        print(county)
+
+
+# Prepare county and state averages for the Shelter vs. County Comparison.
+
+comparison_metrics = {
+    "net_intakes": "Live Intakes Net",
+    "live_outcomes": "Live Outcomes",
+    "transfers_in": "Live Intakes Transferred In",
+    "transfers_out": "Live Outcomes Transferred Out"
+}
+
+comparison_data = []
+
+for species in ["All", "Canine", "Feline"]:
+
+    selected_columns = {
+        metric: find_metric_column(species, column_name)
+        for metric, column_name in comparison_metrics.items()
+    }
+
+    working_df = df[
+        ["State", "County", "Data Year", "Organization Name"] +
+        list(selected_columns.values())
+    ].copy()
+
+    # Standardize the geographic and year fields.
+    for column in ["State", "County", "Organization Name"]:
+        working_df[column] = (
+            working_df[column].astype("string").str.strip()
+        )
+
+    working_df["Data Year"] = (
+        working_df["Data Year"].astype("string").str.strip()
+    )
+
+    # Remove records without a shelter identifier or location.
+    working_df = working_df.dropna(
+        subset=["State", "County", "Data Year", "Organization Name"]
+    )
+
+    # Convert the four measures to numeric values.
+    for column in selected_columns.values():
+        working_df[column] = pd.to_numeric(
+            working_df[column], errors="coerce"
+        ).fillna(0)
+
+    # Sum each shelter's records before calculating averages.
+    shelter_data = (
+        working_df
+        .groupby(
+            ["State", "County", "Data Year", "Organization Name"],
+            as_index=False
+        )[list(selected_columns.values())]
+        .sum()
+    )
+
+    # Rename the measures for easier use.
+    shelter_data = shelter_data.rename(columns={
+        selected_columns["net_intakes"]: "net_intakes",
+        selected_columns["live_outcomes"]: "live_outcomes",
+        selected_columns["transfers_in"]: "transfers_in",
+        selected_columns["transfers_out"]: "transfers_out"
+    })
+
+    # Calculate average activity per shelter in each county.
+    county_averages = (
+        shelter_data
+        .groupby(["State", "County", "Data Year"], as_index=False)[
+            list(comparison_metrics.keys())
+        ]
+        .mean()
+    )
+
+    county_averages["level"] = "County"
+    county_averages["Species Type"] = species
+
+    # Calculate average activity per shelter across each state.
+    state_averages = (
+        shelter_data
+        .groupby(["State", "Data Year"], as_index=False)[
+            list(comparison_metrics.keys())
+        ]
+        .mean()
+    )
+
+    state_averages["County"] = ""
+    state_averages["level"] = "State"
+    state_averages["Species Type"] = species
+
+    comparison_data.extend(
+        county_averages.to_dict(orient="records")
+    )
+
+    comparison_data.extend(
+        state_averages.to_dict(orient="records")
+    )
+
+# Convert the averages to JSON for the comparison chart.
+comparison_json = json.dumps(comparison_data, default=str)
+
+comparison_json = (
+    comparison_json
+    .replace("<", "\\u003c")
+    .replace(">", "\\u003e")
+    .replace("&", "\\u0026")
+)
+
+display(HTML(f"""
+<div id="shelter-comparison">
+
+    <h3>Individual Shelter vs. Regional Averages</h3>
+
+    <div class="comparison-legend">
+        <span><span class="legend-color shelter-color"></span> Individual Shelter</span>
+        <span><span class="legend-color regional-color"></span> County Average</span>
+        <span><span class="legend-color regional-color"></span> State Average</span>
+    </div>
+
+    <div id="comparison-chart"></div>
+
+    <p class="comparison-note">
+        Individual shelter figures are compared with average activity
+        per reporting shelter in the selected county and state.
+        Regional averages may include the selected shelter if it is
+        represented in the underlying dataset. Net live intakes exclude
+        transfers in.
+    </p>
+
+    <script type="application/json" id="shelter-comparison-data">
+    {comparison_json}
+    </script>
+
+</div>
+"""))
+
+```
+
+```{=html}
+
+<script>
+(function () {
+
+    const comparisonData = JSON.parse(
+        document.getElementById("shelter-comparison-data").textContent
+    );
+
+    const params = new URLSearchParams(window.location.search);
+
+    const selectedState = params.get("State");
+    const selectedCounty = params.get("County");
+    const selectedYear = params.get("Data Year");
+    const selectedSpecies = params.get("Species Type") || "All";
+
+    const storedMetrics = sessionStorage.getItem("shelterMetrics");
+    const shelterMetrics = storedMetrics
+        ? JSON.parse(storedMetrics)
+        : {};
+
+    const chart = document.getElementById("comparison-chart");
+
+    function getShelterValue(field) {
+        const value = shelterMetrics[field];
+
+        if (value === undefined || value === null || value === "") {
+            return null;
+        }
+
+        const number = Number(value);
+        return Number.isFinite(number) ? number : null;
+    }
+
+    // Calculate net live intakes.
+    const grossIntakes = getShelterValue("User Total Live Intake");
+    const shelterTransfersIn = getShelterValue("User Total Transfers In");
+
+    const shelterNetIntakes =
+        grossIntakes !== null && shelterTransfersIn !== null
+            ? grossIntakes - shelterTransfersIn
+            : null;
+
+    const shelterValues = {
+        net_intakes: shelterNetIntakes,
+        live_outcomes: getShelterValue("User Total Live Outcomes"),
+        transfers_in: shelterTransfersIn,
+        transfers_out: getShelterValue("User Total Transfers Out")
+    };
+
+    // Find the selected county and state averages.
+    const countyRecord = comparisonData.find(row =>
+        row.level === "County" &&
+        row.State === selectedState &&
+        row.County === selectedCounty &&
+        String(row["Data Year"]) === selectedYear &&
+        row["Species Type"] === selectedSpecies
+    );
+
+    const stateRecord = comparisonData.find(row =>
+        row.level === "State" &&
+        row.State === selectedState &&
+        String(row["Data Year"]) === selectedYear &&
+        row["Species Type"] === selectedSpecies
+    );
+
+    if (!countyRecord || !stateRecord) {
+        chart.textContent =
+            "Comparison data is not available for the selected filters.";
+        return;
+    }
+
+    const metricLabels = {
+        net_intakes: "Net Live Intakes",
+        live_outcomes: "Live Outcomes",
+        transfers_in: "Transfers In",
+        transfers_out: "Transfers Out"
+    };
+
+    function formatValue(value) {
+        return value.toLocaleString("en-US", {
+            maximumFractionDigits: 1
+        });
+    }
+
+    Object.entries(metricLabels).forEach(([metric, label]) => {
+
+        const shelterValue = shelterValues[metric];
+        const countyValue = Number(countyRecord[metric]);
+        const stateValue = Number(stateRecord[metric]);
+
+        const values = [
+            shelterValue,
+            countyValue,
+            stateValue
+        ].filter(value => value !== null && Number.isFinite(value));
+
+        const maximum = Math.max(...values, 1);
+
+        const metricContainer = document.createElement("div");
+        metricContainer.className = "comparison-metric";
+
+        const heading = document.createElement("h4");
+        heading.textContent = label;
+        metricContainer.appendChild(heading);
+
+        const comparisons = [
+            { label: "Shelter", value: shelterValue, type: "shelter" },
+            { label: "County Avg.", value: countyValue, type: "regional" },
+            { label: "State Avg.", value: stateValue, type: "regional" }
+        ];
+
+        comparisons.forEach(item => {
+
+            const row = document.createElement("div");
+            row.className = "comparison-bar-row";
+
+            const name = document.createElement("span");
+            name.textContent = item.label;
+
+            const track = document.createElement("div");
+            track.className = "comparison-bar-track";
+
+            const bar = document.createElement("div");
+            bar.className = "comparison-bar " + item.type;
+
+            const valueLabel = document.createElement("span");
+            valueLabel.className = "comparison-value";
+
+            if (item.value === null || !Number.isFinite(item.value)) {
+                valueLabel.textContent = "N/A";
+            } else {
+                bar.style.width =
+                    Math.max(0, item.value / maximum * 100) + "%";
+
+                valueLabel.textContent = formatValue(item.value);
+                track.appendChild(bar);
+            }
+
+            row.appendChild(name);
+            row.appendChild(track);
+            row.appendChild(valueLabel);
+
+            metricContainer.appendChild(row);
+        });
+
+        chart.appendChild(metricContainer);
+    });
+
+})();
+</script>
+```
+
+
+<div id="tableau-container"></div>
+
+<script type="module">
+  import {
+    TableauViz
+  } from "https://public.tableau.com/javascripts/api/tableau.embedding.3.latest.min.js";
+
+  // Retrieve user-entered metrics
+  const metrics = JSON.parse(
+    sessionStorage.getItem("shelterMetrics") || "{}"
+  );
+
+  console.log("Values received from input page:", metrics);
+
+  // Retrieve geographic selections from the URL
+  const urlParams = new URLSearchParams(window.location.search);
+
+  const tableauViz = new TableauViz();
+  tableauViz.id = "tableauViz";
+  tableauViz.toolbar = "bottom";
+  tableauViz.hideTabs = true;
+  tableauViz.style.width = "100%";
+  tableauViz.style.height = "800px";
+
+  // Pass user-entered parameters into Tableau
+  for (const parameterName of [
+    "User Total Live Intake",
+    "User Total Live Outcomes",
+    "User Total Transfers In",
+    "User Total Transfers Out"
+  ]) {
+    const value = metrics[parameterName];
+
+    if (value === undefined || value === "") {
+      continue;
+    }
+
+    const parameter = document.createElement("viz-parameter");
+    parameter.setAttribute("name", parameterName);
+    parameter.setAttribute("value", String(value));
+    tableauViz.appendChild(parameter);
+  }
+
+  // Load the updated Tableau workbook
+  tableauViz.src =
+    "https://public.tableau.com/views/Capstone_17955613129230/IntakeSurplusBenchmark";
+
+  // Apply the selected geographic filters
+  tableauViz.addEventListener("firstinteractive", async () => {
+    const sheet = tableauViz.workbook.activeSheet;
+
+    const filters = [
+      { field: "State", value: urlParams.get("State") },
+      { field: "County", value: urlParams.get("County") },
+      { field: "Data Year", value: urlParams.get("Data Year") },
+      { field: "Species Type", value: urlParams.get("Species Type") }
+    ];
+
+    for (const filter of filters) {
+      if (filter.value) {
+        await sheet.applyFilterAsync(
+          filter.field,
+          [filter.value],
+          "replace"
+        );
+      }
+    }
+  });
+
+  document
+    .getElementById("tableau-container")
+    .appendChild(tableauViz);
+</script>
