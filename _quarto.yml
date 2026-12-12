@@ -8,8 +8,8 @@ website:
   page-navigation: true
   navbar:
     left:
-      - text: "Data Input / Shelter Profile"
-        href: input.qmd
+      - text: "Data Input"
+        href: index.qmd
       - text: "Data Statistical Analysis"
         href: analysis.qmd
       - text: "County Benchmarking"
