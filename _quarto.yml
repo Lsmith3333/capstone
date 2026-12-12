@@ -1,5 +1,6 @@
 project:
   type: website
+  output-dir: docs
 
 website:
   search: false
@@ -9,12 +10,12 @@ website:
     left:
       - text: "Data Input / Shelter Profile"
         href: input.qmd
+      - text: "Data Statistical Analysis"
+        href: analysis.qmd
       - text: "County Benchmarking"
         href: benchmarking.qmd
       - text: "Regional Transfer Intelligence"
         href: transfers.qmd
-      - text: "Trends"
-        href: trends.qmd
       - text: "About the Data"
         href: methodology.qmd
 
@@ -22,3 +23,4 @@ format:
   html:
     toc: true
     css: styles.css
+    include-after-body: filters.html

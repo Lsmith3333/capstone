@@ -1,0 +1,1190 @@
+
+---
+title: "Statistical Analysis"
+jupyter: python3
+format:
+  html:
+    toc: false
+    css: styles.css
+---
+
+## County Income and Shelter Intake Analysis
+
+This page explores the relationship between county income and shelter intake surpluses through two analyses:
+
+- **National Analysis:** Looks at all counties across the U.S. to identify overall patterns.
+- **Regional Analysis:** Focuses on counties within the selected state to see how those patterns compare locally.
+
+Each county is counted once, using its average values across all available years.
+
+```{python}
+#| echo: false
+#| warning: false
+
+import pandas as pd
+import numpy as np
+import json
+import re
+
+from scipy.stats import pearsonr
+from IPython.display import HTML, display
+
+
+# --------------------------------------------------
+# 1. Load the combined dataset
+# --------------------------------------------------
+
+df = pd.read_excel("shelter_income_data.xlsx")
+
+
+# --------------------------------------------------
+# 2. Identify the required columns
+# --------------------------------------------------
+
+def normalize_column(name):
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def find_metric_column(species, metric):
+
+    prefix = "Total" if species == "All" else species
+
+    expected = normalize_column(
+        f"{prefix}: {metric}"
+    )
+
+    matches = [
+        col for col in df.columns
+        if normalize_column(col) == expected
+    ]
+
+    if not matches:
+        raise ValueError(
+            f"Could not find the column for {species}: {metric}"
+        )
+
+    return matches[0]
+
+
+income_matches = [
+    col for col in df.columns
+    if "percapitapersonalincome" in normalize_column(col)
+]
+
+if not income_matches:
+    raise ValueError(
+        "Could not find the Per Capita Personal Income column."
+    )
+
+income_column = income_matches[0]
+
+
+# Use the shelter ID to identify individual reporting shelters.
+# Fall back to Organization Name if the ID column is unavailable.
+
+shelter_id_column = next(
+    (
+        col for col in df.columns
+        if normalize_column(col) == "orgnameid"
+    ),
+    None
+)
+
+if shelter_id_column is None:
+    shelter_id_column = "Organization Name"
+
+if shelter_id_column not in df.columns:
+    raise ValueError(
+        "Could not find a shelter identifier column."
+    )
+
+
+# --------------------------------------------------
+# 3. Prepare county-level data
+# --------------------------------------------------
+
+def prepare_county_data(species):
+
+    intake_column = find_metric_column(
+        species, "Live Intakes Net"
+    )
+
+    outcomes_column = find_metric_column(
+        species, "Live Outcomes"
+    )
+
+    required_columns = [
+        "State",
+        "County",
+        "Data Year",
+        income_column,
+        intake_column,
+        outcomes_column,
+        shelter_id_column
+    ]
+
+    working = df[required_columns].copy()
+
+    # Convert numeric fields.
+    for column in [
+        "Data Year",
+        income_column,
+        intake_column,
+        outcomes_column
+    ]:
+
+        working[column] = pd.to_numeric(
+            working[column].astype(str).str.replace(
+                r"[$,]", "", regex=True
+            ),
+            errors="coerce"
+        )
+
+    # Remove records missing required values.
+    working = working.dropna(
+        subset=[
+            "State",
+            "County",
+            "Data Year",
+            income_column,
+            intake_column,
+            outcomes_column
+        ]
+    )
+
+    # Identify shelters.
+    working["_shelter_key"] = (
+        working[shelter_id_column]
+        .astype("string")
+        .str.strip()
+    )
+
+    # If an ID is missing, use the organization name.
+    if shelter_id_column != "Organization Name":
+        missing_id = (
+            working["_shelter_key"].isna()
+            | working["_shelter_key"].eq("")
+        )
+
+        if "Organization Name" in df.columns:
+            organization_names = (
+                df.loc[working.index, "Organization Name"]
+                .astype("string")
+                .str.strip()
+            )
+
+            working.loc[missing_id, "_shelter_key"] = (
+                organization_names[missing_id]
+            )
+
+    working = working.dropna(
+        subset=["_shelter_key"]
+    )
+
+    working = working[
+        working["_shelter_key"].ne("")
+    ]
+
+    # Sum each shelter's records within each county and year.
+    shelter_year = (
+        working
+        .groupby(
+            [
+                "State",
+                "County",
+                "Data Year",
+                "_shelter_key"
+            ],
+            as_index=False
+        )
+        .agg(
+            per_capita_income=(income_column, "mean"),
+            live_intakes_net=(intake_column, "sum"),
+            live_outcomes=(outcomes_column, "sum")
+        )
+    )
+
+    # Calculate the shelter's intake surplus.
+    shelter_year["intake_surplus"] = (
+        shelter_year["live_intakes_net"]
+        - shelter_year["live_outcomes"]
+    )
+
+    # Calculate average intake surplus per reporting shelter
+    # within each county and year.
+    county_year = (
+        shelter_year
+        .groupby(
+            ["State", "County", "Data Year"],
+            as_index=False
+        )
+        .agg(
+            per_capita_income=(
+                "per_capita_income", "mean"
+            ),
+            intake_surplus=(
+                "intake_surplus", "mean"
+            ),
+            reporting_shelters=(
+                "_shelter_key", "nunique"
+            )
+        )
+    )
+
+    # Give each county one observation by averaging its
+    # available annual values.
+    county_summary = (
+        county_year
+        .groupby(
+            ["State", "County"],
+            as_index=False
+        )
+        .agg(
+            per_capita_income=(
+                "per_capita_income", "mean"
+            ),
+            intake_surplus=(
+                "intake_surplus", "mean"
+            ),
+            years_reported=(
+                "Data Year", "nunique"
+            )
+        )
+    )
+
+    return county_summary
+
+
+# --------------------------------------------------
+# 4. Calculate statistical results
+# --------------------------------------------------
+
+def calculate_statistics(county_data):
+
+    clean = county_data.dropna(
+        subset=["per_capita_income", "intake_surplus"]
+    )
+
+    x = clean["per_capita_income"].to_numpy(dtype=float)
+    y = clean["intake_surplus"].to_numpy(dtype=float)
+
+    n = len(clean)
+
+    results = {
+        "n": int(n),
+        "r": None,
+        "p": None,
+        "r2": None,
+        "slope": None,
+        "intercept": None
+    }
+
+    # A correlation cannot be calculated if there are too
+    # few observations or either variable has no variation.
+    if (
+        n < 3
+        or np.std(x) == 0
+        or np.std(y) == 0
+    ):
+        return results
+
+    correlation = pearsonr(x, y)
+
+    r = float(correlation.statistic)
+    p = float(correlation.pvalue)
+
+    slope, intercept = np.polyfit(x, y, 1)
+
+    results.update({
+        "r": r,
+        "p": p,
+        "r2": r ** 2,
+        "slope": float(slope),
+        "intercept": float(intercept)
+    })
+
+    return results
+
+
+# --------------------------------------------------
+# 5. Prepare overall and regional data
+# --------------------------------------------------
+
+# Overall analysis uses total metrics for all species.
+overall_data = prepare_county_data("All")
+
+overall_stats = calculate_statistics(overall_data)
+
+
+# Regional analysis is prepared separately for each species
+# and state. The browser will display the selected combination.
+
+regional_data = {}
+
+for species in ["All", "Canine", "Feline"]:
+
+    species_data = prepare_county_data(species)
+
+    for state, state_data in species_data.groupby("State"):
+
+        key = f"{state}|{species}"
+
+        records = []
+
+        for _, row in state_data.iterrows():
+
+            records.append({
+                "state": str(row["State"]),
+                "county": str(row["County"]),
+                "income": float(row["per_capita_income"]),
+                "surplus": float(row["intake_surplus"]),
+                "years": int(row["years_reported"])
+            })
+
+        regional_data[key] = {
+            "records": records,
+            "stats": calculate_statistics(state_data)
+        }
+
+
+# Prepare overall chart records.
+overall_records = []
+
+for _, row in overall_data.iterrows():
+
+    overall_records.append({
+        "state": str(row["State"]),
+        "county": str(row["County"]),
+        "income": float(row["per_capita_income"]),
+        "surplus": float(row["intake_surplus"]),
+        "years": int(row["years_reported"])
+    })
+
+
+# Combine everything into one JSON object.
+analysis_data = {
+    "overall": {
+        "records": overall_records,
+        "stats": overall_stats
+    },
+    "regional": regional_data
+}
+
+analysis_json = json.dumps(
+    analysis_data,
+    allow_nan=False
+)
+
+# Prevent a county or state name from accidentally ending
+# the JSON script element.
+analysis_json = analysis_json.replace("</", "<\\/")
+
+
+# --------------------------------------------------
+# 6. Create the chart output
+# --------------------------------------------------
+
+
+
+chart_html = r"""
+<div class="analysis-carousel">
+
+    <div class="analysis-carousel-header">
+        <div>
+            <h2>County Income and Shelter Intake Analysis</h2>
+            <p class="analysis-description">
+                Explore income and shelter intake patterns nationally
+                or within the selected state.
+            </p>
+        </div>
+
+        <div class="analysis-carousel-controls">
+            <button id="analysis-prev" class="analysis-arrow"
+                    aria-label="Previous section">&#8592;</button>
+
+            <span id="analysis-slide-count">1 / 3</span>
+
+            <button id="analysis-next" class="analysis-arrow"
+                    aria-label="Next section">&#8594;</button>
+        </div>
+    </div>
+
+
+    <div class="analysis-carousel-viewport">
+        <div class="analysis-carousel-track" id="analysis-track">
+
+            <!-- SLIDE 1: NATIONAL ANALYSIS -->
+            <div class="analysis-slide">
+
+                <div class="analysis-section-heading">
+                    <h3>National Analysis</h3>
+                    <p class="analysis-description">
+                        Examines all counties, available years, and species
+                        across the United States.
+                    </p>
+                </div>
+
+                <div id="overall-statistics" class="analysis-stat-grid"></div>
+
+                <div class="analysis-chart-card">
+                    <div class="analysis-chart-title">
+                        County Income and Intake Surplus
+                    </div>
+                    <div class="analysis-chart-subtitle">
+                        Each point represents one county.
+                    </div>
+                    <div id="overall-analysis-chart"></div>
+                    <div class="analysis-chart-caption">
+                        The trend line illustrates the overall linear relationship.
+                        Intake surplus is calculated as net live intakes minus
+                        live outcomes.
+                    </div>
+                </div>
+
+            </div>
+
+
+            <!-- SLIDE 2: REGIONAL ANALYSIS -->
+            <div class="analysis-slide">
+
+                <div class="analysis-section-heading">
+                    <h3>Regional Analysis</h3>
+                    <p class="analysis-description">
+                        Examines counties within the selected state, using
+                        all available years and the selected species.
+                    </p>
+                </div>
+
+                <div id="regional-analysis-heading"></div>
+
+                <div id="regional-statistics" class="analysis-stat-grid"></div>
+
+                <div id="regional-analysis-warning"></div>
+
+                <div class="analysis-chart-card">
+                    <div class="analysis-chart-title">
+                        Regional Income and Intake Surplus
+                    </div>
+                    <div class="analysis-chart-subtitle">
+                        Each point represents one county in the selected state.
+                    </div>
+                    <div id="regional-analysis-chart"></div>
+                    <div class="analysis-chart-caption">
+                        The highlighted point represents the selected county.
+                    </div>
+                </div>
+
+            </div>
+
+
+            <!-- SLIDE 3: UNDERSTANDING THE RESULTS -->
+            <div class="analysis-slide">
+
+                <div class="analysis-section-heading">
+                    <h3>Understanding the Statistical Results</h3>
+                    <p class="analysis-description">
+                        These measures help explain the direction, strength,
+                        and significance of the relationship.
+                    </p>
+                </div>
+
+                <div class="analysis-interpretation-grid">
+
+                    <div class="analysis-interpretation-card">
+                        <div class="analysis-interpretation-title">
+                            Correlation Coefficient (r)
+                        </div>
+                        <p>
+                            Measures the direction and strength of the
+                            relationship. A negative value means higher
+                            income tends to be associated with lower
+                            intake surplus.
+                        </p>
+                    </div>
+
+                    <div class="analysis-interpretation-card">
+                        <div class="analysis-interpretation-title">
+                            P-value
+                        </div>
+                        <p>
+                            Indicates whether the observed relationship
+                            is statistically significant. A value below
+                            0.05 suggests evidence of an association.
+                        </p>
+                    </div>
+
+                    <div class="analysis-interpretation-card">
+                        <div class="analysis-interpretation-title">
+                            R-squared (R²)
+                        </div>
+                        <p>
+                            Shows the proportion of variation in intake
+                            surplus explained by its linear relationship
+                            with county income.
+                        </p>
+                    </div>
+
+                    <div class="analysis-interpretation-card">
+                        <div class="analysis-interpretation-title">
+                            Number of Counties (n)
+                        </div>
+                        <p>
+                            Shows how many counties were included in
+                            the statistical analysis.
+                        </p>
+                    </div>
+
+                </div>
+
+            </div>
+
+        </div>
+    </div>
+
+
+    <div class="analysis-carousel-dots">
+        <button class="analysis-dot active" data-slide="0"
+                aria-label="Show national analysis"></button>
+        <button class="analysis-dot" data-slide="1"
+                aria-label="Show regional analysis"></button>
+        <button class="analysis-dot" data-slide="2"
+                aria-label="Show statistical explanations"></button>
+    </div>
+
+</div>
+"""
+
+# Embed the Python results directly in the HTML.
+chart_html = (
+    '<script type="application/json" id="analysis-data">'
+    + analysis_json
+    + '</script>'
+    + chart_html
+)
+
+
+# --------------------------------------------------
+# 7. Add the interactive Plotly charts
+# --------------------------------------------------
+
+chart_script = r"""
+<script>
+(function() {
+
+    const data = JSON.parse(
+        document.getElementById("analysis-data").textContent
+    );
+
+    const params = new URLSearchParams(window.location.search);
+
+    const selectedState =
+        params.get("State") ||
+        params.get("state") ||
+        "";
+
+    const selectedCounty =
+        params.get("County") ||
+        params.get("county") ||
+        "";
+
+    const selectedSpecies =
+        params.get("Species Type") ||
+        params.get("Species") ||
+        "All";
+
+
+    function formatNumber(value, decimals = 2) {
+
+        if (value === null || value === undefined) {
+            return "N/A";
+        }
+
+        return Number(value).toLocaleString("en-US", {
+            minimumFractionDigits: decimals,
+            maximumFractionDigits: decimals
+        });
+    }
+
+
+    function formatPValue(value) {
+
+        if (value === null || value === undefined) {
+            return "N/A";
+        }
+
+        return value < 0.001
+            ? "< 0.001"
+            : formatNumber(value, 3);
+    }
+
+
+    function setupAnalysisSlider() {
+
+        const track = document.getElementById("analysis-track");
+        const previous = document.getElementById("analysis-prev");
+        const next = document.getElementById("analysis-next");
+        const count = document.getElementById("analysis-slide-count");
+        const dots = document.querySelectorAll(".analysis-dot");
+
+        const totalSlides = 3;
+        let currentSlide = 0;
+
+        function showSlide(index) {
+
+            currentSlide = (index + totalSlides) % totalSlides;
+
+            track.style.transform =
+                "translateX(-" + (currentSlide * 100) + "%)";
+
+            count.textContent =
+                (currentSlide + 1) + " / " + totalSlides;
+
+            dots.forEach(function(dot, i) {
+                dot.classList.toggle("active", i === currentSlide);
+            });
+
+            // Resize Plotly charts when their slide becomes visible.
+            const chartIds = [
+                "overall-analysis-chart",
+                "regional-analysis-chart"
+            ];
+
+            if (currentSlide < 2 && window.Plotly) {
+                const chart = document.getElementById(
+                    chartIds[currentSlide]
+                );
+
+                if (chart && chart.data) {
+                    Plotly.Plots.resize(chart);
+                }
+            }
+        }
+
+        previous.addEventListener("click", function() {
+            showSlide(currentSlide - 1);
+        });
+
+        next.addEventListener("click", function() {
+            showSlide(currentSlide + 1);
+        });
+
+        dots.forEach(function(dot) {
+            dot.addEventListener("click", function() {
+                showSlide(Number(dot.dataset.slide));
+            });
+        });
+
+        showSlide(0);
+    }
+
+    setupAnalysisSlider();
+
+
+
+    function renderStatistics(containerId, stats) {
+
+        const container = document.getElementById(containerId);
+
+        if (
+            !stats ||
+            stats.n < 3 ||
+            stats.r === null ||
+            stats.p === null
+        ) {
+
+            container.innerHTML = `
+                <div class="analysis-stat-message">
+                    Not enough counties or data variation to
+                    calculate a correlation test.
+                    Number of counties: ${stats ? stats.n : 0}.
+                </div>
+            `;
+
+            return;
+        }
+
+        container.innerHTML = `
+
+            <div class="analysis-stat-card">
+                <div class="analysis-stat-label">
+                    Correlation (r)
+                </div>
+                <div class="analysis-stat-value">
+                    ${formatNumber(stats.r, 3)}
+                </div>
+            </div>
+
+            <div class="analysis-stat-card">
+                <div class="analysis-stat-label">
+                    p-value
+                </div>
+                <div class="analysis-stat-value">
+                    ${formatPValue(stats.p)}
+                </div>
+            </div>
+
+            <div class="analysis-stat-card">
+                <div class="analysis-stat-label">
+                    R-squared (R²)
+                </div>
+                <div class="analysis-stat-value">
+                    ${formatNumber(stats.r2, 3)}
+                </div>
+            </div>
+
+            <div class="analysis-stat-card">
+                <div class="analysis-stat-label">
+                    Counties (n)
+                </div>
+                <div class="analysis-stat-value">
+                    ${stats.n}
+                </div>
+            </div>
+        `;
+    }
+
+
+    function renderScatterPlot(
+        chartId,
+        records,
+        stats,
+        highlightState,
+        highlightCounty
+    ) {
+
+        const chart = document.getElementById(chartId);
+
+        if (!records || records.length === 0) {
+
+            chart.innerHTML = `
+                <div class="analysis-chart-message">
+                    No county data is available for this selection.
+                </div>
+            `;
+
+            return;
+        }
+
+        const selected = records.filter(record =>
+            record.county.toLowerCase() ===
+                highlightCounty.toLowerCase() &&
+            (
+                !highlightState ||
+                record.state.toLowerCase() ===
+                    highlightState.toLowerCase()
+            )
+        );
+
+        const others = records.filter(record =>
+            !selected.includes(record)
+        );
+
+        const traces = [];
+
+        if (others.length > 0) {
+
+            traces.push({
+                type: "scatter",
+                mode: "markers",
+                name: "Other counties",
+
+                x: others.map(d => d.income),
+                y: others.map(d => d.surplus),
+
+                text: others.map(d =>
+                    d.county + ", " + d.state
+                ),
+
+                customdata: others.map(d => d.years),
+
+                marker: {
+                    color: "#5F72C7",
+                    size: 9,
+                    opacity: 0.75
+                },
+
+                hovertemplate:
+                    "<b>%{text}</b><br>" +
+                    "Per-capita income: $%{x:,.0f}<br>" +
+                    "Average intake surplus: %{y:,.1f}<br>" +
+                    "Years available: %{customdata}" +
+                    "<extra></extra>"
+            });
+        }
+
+        if (selected.length > 0) {
+
+            traces.push({
+                type: "scatter",
+                mode: "markers",
+                name: "Selected county",
+
+                x: selected.map(d => d.income),
+                y: selected.map(d => d.surplus),
+
+                text: selected.map(d =>
+                    d.county + ", " + d.state
+                ),
+
+                customdata: selected.map(d => d.years),
+
+                marker: {
+                    color: "#E6A817",
+                    size: 13,
+                    line: {
+                        color: "#9B6900",
+                        width: 2
+                    }
+                },
+
+                hovertemplate:
+                    "<b>%{text}</b><br>" +
+                    "Per-capita income: $%{x:,.0f}<br>" +
+                    "Average intake surplus: %{y:,.1f}<br>" +
+                    "Years available: %{customdata}" +
+                    "<extra></extra>"
+            });
+        }
+
+        // Add the linear regression trend line.
+        if (
+            stats &&
+            stats.slope !== null &&
+            stats.intercept !== null
+        ) {
+
+            const incomes = records.map(d => d.income);
+
+            const minIncome = Math.min(...incomes);
+            const maxIncome = Math.max(...incomes);
+
+            const lineX = [minIncome, maxIncome];
+
+            const lineY = lineX.map(x =>
+                stats.intercept + stats.slope * x
+            );
+
+            traces.push({
+                type: "scatter",
+                mode: "lines",
+                name: "Linear trend",
+
+                x: lineX,
+                y: lineY,
+
+                line: {
+                    color: "#444444",
+                    width: 2,
+                    dash: "dash"
+                },
+
+                hoverinfo: "skip"
+            });
+        }
+
+        
+        const layout = {
+
+            autosize: true,
+
+            height: 520,
+
+            margin: {
+                l: 90,
+                r: 35,
+                t: 35,
+                b: 100
+            },
+
+            paper_bgcolor: "#FFFFFF",
+            plot_bgcolor: "#F8F8FA",
+
+            xaxis: {
+                title: {
+                    text: "County Per-Capita Personal Income",
+                    font: {
+                        size: 14,
+                        color: "#333333"
+                    },
+                    standoff: 18
+                },
+
+                tickprefix: "$",
+                tickformat: ",.0f",
+
+                tickfont: {
+                    size: 12,
+                    color: "#555555"
+                },
+
+                gridcolor: "#E4E5E9",
+                linecolor: "#D5D6DB",
+                linewidth: 1,
+                zeroline: false
+            },
+
+            yaxis: {
+                title: {
+                    text: "Average Intake Surplus per Shelter",
+                    font: {
+                        size: 14,
+                        color: "#333333"
+                    },
+                    standoff: 18
+                },
+
+                tickformat: ",.0f",
+
+                tickfont: {
+                    size: 12,
+                    color: "#555555"
+                },
+
+                gridcolor: "#E4E5E9",
+                linecolor: "#D5D6DB",
+                linewidth: 1,
+
+                zeroline: true,
+                zerolinecolor: "#777777",
+                zerolinewidth: 1.5
+            },
+
+            legend: {
+                orientation: "h",
+                x: 0,
+                xanchor: "left",
+                y: -0.25,
+                yanchor: "top",
+
+                font: {
+                    size: 12,
+                    color: "#444444"
+                },
+
+                bgcolor: "rgba(255,255,255,0)"
+            },
+
+            font: {
+                family: "Arial, sans-serif",
+                color: "#333333",
+                size: 12
+            },
+
+            hoverlabel: {
+                bgcolor: "#FFFFFF",
+                bordercolor: "#D5D6DB",
+                font: {
+                    family: "Arial, sans-serif",
+                    size: 12,
+                    color: "#333333"
+                }
+            }
+        };
+
+        Plotly.newPlot(
+            chart,
+            traces,
+            layout,
+            {
+                responsive: true,
+                displaylogo: false
+            }
+        );
+    }
+
+
+    // Overall analysis.
+    renderStatistics(
+        "overall-statistics",
+        data.overall.stats
+    );
+
+    renderScatterPlot(
+        "overall-analysis-chart",
+        data.overall.records,
+        data.overall.stats,
+        selectedState,
+        selectedCounty
+    );
+
+
+    // Regional analysis.
+    const heading = document.getElementById(
+        "regional-analysis-heading"
+    );
+
+    const warning = document.getElementById(
+        "regional-analysis-warning"
+    );
+
+    if (!selectedState) {
+
+        heading.innerHTML = `
+            <p class="analysis-chart-message">
+                Select a state on the Data Input page to view
+                the regional analysis.
+            </p>
+        `;
+
+        return;
+    }
+
+    const regionalKey =
+        selectedState + "|" + selectedSpecies;
+
+    const regional = data.regional[regionalKey];
+
+    heading.innerHTML = `
+        <p class="analysis-regional-selection">
+            <strong>Selected state:</strong> ${selectedState}
+            &nbsp; | &nbsp;
+            <strong>Species:</strong> ${selectedSpecies}
+            &nbsp; | &nbsp;
+            <strong>Years:</strong> All available years
+        </p>
+    `;
+
+    if (!regional) {
+
+        warning.innerHTML = `
+            <div class="analysis-warning">
+                Regional data is not available for this selection.
+                Check the selected state and species.
+            </div>
+        `;
+
+        return;
+    }
+
+    renderStatistics(
+        "regional-statistics",
+        regional.stats
+    );
+
+    renderScatterPlot(
+        "regional-analysis-chart",
+        regional.records,
+        regional.stats,
+        selectedState,
+        selectedCounty
+    );
+
+
+    // Explain the regional significance result.
+    const stats = regional.stats;
+
+    if (
+        stats.n < 3 ||
+        stats.p === null
+    ) {
+
+        warning.innerHTML = `
+            <div class="analysis-warning">
+                <strong>Insufficient data for statistical testing.</strong>
+                There are not enough counties or enough variation
+                in the data to calculate a reliable correlation test.
+            </div>
+        `;
+
+    } else if (stats.p >= 0.05) {
+
+        warning.innerHTML = `
+            <div class="analysis-warning">
+                <strong>Not statistically significant.</strong>
+                The relationship for this selection is not
+                statistically significant at the 0.05 level.
+                There is insufficient evidence to conclude that
+                county income is associated with intake surplus
+                in this regional subset.
+            </div>
+        `;
+
+    } else {
+
+        warning.innerHTML = `
+            <div class="analysis-significant">
+                <strong>Statistically significant relationship.</strong>
+                The relationship is statistically significant
+                at the 0.05 level. This provides evidence of an
+                association, but does not establish causation.
+            </div>
+        `;
+    }
+
+})();
+</script>
+"""
+
+
+# Load Plotly first, then run the chart script.
+# This avoids trying to draw the charts before Plotly is ready.
+
+loading_html = r"""
+<script>
+
+(function() {
+
+    function loadAnalysisCharts() {
+
+        // Reuse Plotly if it has already been loaded.
+        if (window.Plotly) {
+            runAnalysisCharts();
+            return;
+        }
+
+        // Temporarily disable the AMD loader to avoid
+        // Plotly's anonymous define() module conflict.
+        const previousDefine = window.define;
+        window.define = undefined;
+
+        const script = document.createElement("script");
+
+        script.src = "https://cdn.plot.ly/plotly-2.35.2.min.js";
+
+        script.onload = function() {
+
+            // Restore the original AMD loader.
+            window.define = previousDefine;
+
+            runAnalysisCharts();
+        };
+
+        script.onerror = function() {
+
+            window.define = previousDefine;
+
+            document.getElementById(
+                "overall-analysis-chart"
+            ).innerHTML =
+                "The chart library could not be loaded. Check your internet connection and refresh the page.";
+        };
+
+        document.head.appendChild(script);
+    }
+
+    function runAnalysisCharts() {
+
+        const chartScript = document.createElement("script");
+
+        chartScript.textContent = document.getElementById(
+            "analysis-chart-script"
+        ).textContent;
+
+        document.body.appendChild(chartScript);
+    }
+
+    loadAnalysisCharts();
+
+})();
+</script>
+"""
+
+chart_html += (
+    '<script type="text/plain" id="analysis-chart-script">'
+    + chart_script.replace("<script>", "").replace("</script>", "")
+    + '</script>'
+    + loading_html
+)
+
+display(HTML(chart_html))
+```

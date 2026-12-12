@@ -87,16 +87,16 @@ ul.task-list li input[type="checkbox"] {
 <span class="menu-text">Data Input / Shelter Profile</span></a>
   </li>  
   <li class="nav-item">
+    <a class="nav-link" href="./analysis.html"> 
+<span class="menu-text">Data Statistical Analysis</span></a>
+  </li>  
+  <li class="nav-item">
     <a class="nav-link" href="./benchmarking.html"> 
 <span class="menu-text">County Benchmarking</span></a>
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="./transfers.html"> 
 <span class="menu-text">Regional Transfer Intelligence</span></a>
-  </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="./trends.html"> 
-<span class="menu-text">Trends</span></a>
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="./methodology.html"> 
@@ -137,7 +137,7 @@ ul.task-list li input[type="checkbox"] {
 
 
 <p>Enter your shelter information.</p>
-<div id="1229b551" class="cell" data-execution_count="1">
+<div id="ac3b8216" class="cell" data-execution_count="1">
 <div class="cell-output cell-output-display no-overflow-x">
 
 <form id="filter-form">
@@ -2464,9 +2464,10 @@ document
     });
 
     sessionStorage.setItem("shelterMetrics", JSON.stringify(metrics));
+    sessionStorage.setItem("shelterFilters", params.toString());
     console.log("Saving shelter metrics:", metrics);
 
-    const nextPage = new URL("benchmarking.html", window.location.href);
+    const nextPage = new URL("analysis.html", window.location.href);
     nextPage.search = params.toString();
     window.location.href = nextPage.href;
   });
@@ -2475,6 +2476,63 @@ document
 
 
 </main> <!-- /main -->
+<script>
+(function () {
+
+    const filterNames = [
+        "State",
+        "County",
+        "Data Year",
+        "Species Type"
+    ];
+
+    const storageKey = "shelterFilters";
+    const currentParams = new URLSearchParams(window.location.search);
+
+    let savedParams = new URLSearchParams();
+
+    // If this page already has filters in its URL,
+    // save them for use on the other pages.
+    if (filterNames.some(name => currentParams.has(name))) {
+
+        filterNames.forEach(name => {
+            if (currentParams.has(name)) {
+                savedParams.set(name, currentParams.get(name));
+            }
+        });
+
+        sessionStorage.setItem(storageKey, savedParams.toString());
+
+    } else {
+
+        // Otherwise, retrieve the filters saved earlier.
+        const storedFilters = sessionStorage.getItem(storageKey);
+
+        if (storedFilters) {
+            savedParams = new URLSearchParams(storedFilters);
+        }
+    }
+
+    // Add the saved filters to the site's navigation links.
+    document.querySelectorAll(".navbar a.nav-link").forEach(link => {
+
+        const linkUrl = new URL(link.href, window.location.href);
+
+        if (linkUrl.origin !== window.location.origin) {
+            return;
+        }
+
+        filterNames.forEach(name => {
+            if (savedParams.has(name)) {
+                linkUrl.searchParams.set(name, savedParams.get(name));
+            }
+        });
+
+        link.href = linkUrl.toString();
+    });
+
+})();
+</script>
 <script id="quarto-html-after-body" type="application/javascript">
   window.document.addEventListener("DOMContentLoaded", function (event) {
     const icon = "";

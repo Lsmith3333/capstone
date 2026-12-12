@@ -1,0 +1,2547 @@
+---
+title: "Regional Transfers"
+jupyter: python3
+format:
+  html:
+    toc: false
+    css: styles.css
+---
+
+
+```{python}
+#| echo: false
+
+import pandas as pd
+import json
+import re
+from IPython.display import display, HTML
+
+# Load the combined and cleaned dataset.
+df = pd.read_excel("shelter_income_data.xlsx")
+
+
+# Identify the appropriate metric columns.
+def normalize_column(name):
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def find_metric_column(species, metric):
+    metric_normalized = normalize_column(metric)
+
+    if species == "All":
+        possible_columns = [
+            col for col in df.columns
+            if normalize_column(col).startswith("total")
+            and metric_normalized in normalize_column(col)
+        ]
+    else:
+        species_normalized = normalize_column(species)
+
+        possible_columns = [
+            col for col in df.columns
+            if normalize_column(col).startswith(species_normalized)
+            and metric_normalized in normalize_column(col)
+        ]
+
+    if not possible_columns:
+        raise ValueError(
+            f"Could not find the {metric} column for {species}. "
+            "Check the column names in shelter_income_data.xlsx."
+        )
+
+    return possible_columns[0]
+
+
+# Prepare county transfer totals for all six years.
+transfer_metrics = {
+    "transfers_in": "Live Intakes Transferred In",
+    "transfers_out": "Live Outcomes Transferred Out"
+}
+
+transfer_data = []
+
+for species in ["All", "Canine", "Feline"]:
+
+    selected_columns = {
+        metric: find_metric_column(species, column_name)
+        for metric, column_name in transfer_metrics.items()
+    }
+
+    working_df = df[
+        ["State", "County", "Data Year"] +
+        list(selected_columns.values())
+    ].copy()
+
+    for column in ["State", "County"]:
+        working_df[column] = (
+            working_df[column].astype("string").str.strip()
+        )
+
+    working_df["Data Year"] = pd.to_numeric(
+        working_df["Data Year"], errors="coerce"
+    )
+
+    working_df = working_df[
+        working_df["Data Year"].between(2019, 2024)
+    ].dropna(
+        subset=["State", "County", "Data Year"]
+    )
+
+    for column in selected_columns.values():
+        working_df[column] = pd.to_numeric(
+            working_df[column], errors="coerce"
+        ).fillna(0)
+
+    working_df = working_df.rename(columns={
+        selected_columns["transfers_in"]: "transfers_in",
+        selected_columns["transfers_out"]: "transfers_out"
+    })
+
+    county_totals = (
+        working_df
+        .groupby(
+            ["State", "County", "Data Year"],
+            as_index=False
+        )[["transfers_in", "transfers_out"]]
+        .sum()
+    )
+
+    county_totals["Species Type"] = species
+
+    transfer_data.extend(
+        county_totals.to_dict(orient="records")
+    )
+
+
+# Convert the data to JSON for the chart.
+transfer_json = json.dumps(transfer_data, default=str)
+
+transfer_json = (
+    transfer_json
+    .replace("<", "\\u003c")
+    .replace(">", "\\u003e")
+    .replace("&", "\\u0026")
+)
+
+
+display(HTML(f"""
+<div id="transfer-overview">
+
+    <h3 class="transfer-section-title">
+        Transfer Overview
+    </h3>
+
+    <div id="transfer-chart"></div>
+
+    <p class="transfer-note">
+        Transfer totals represent combined activity across reporting
+        shelters in the selected county. Net transfers are calculated
+        as transfers in minus transfers out. A positive value indicates
+        more transfers into the county than out of it; a negative value
+        indicates more transfers out than in.
+    </p>
+
+    <script type="application/json" id="transfer-data">
+    {transfer_json}
+    </script>
+
+</div>
+"""))
+
+
+# --------------------------------------------------
+# Prepare data for the Geographic & Income Comparison map
+# --------------------------------------------------
+
+import urllib.request
+from shapely.geometry import shape, mapping
+from shapely.ops import unary_union
+
+# State FIPS lookup.
+state_rows = [
+    ("Alabama", "AL", "01"), ("Alaska", "AK", "02"),
+    ("Arizona", "AZ", "04"), ("Arkansas", "AR", "05"),
+    ("California", "CA", "06"), ("Colorado", "CO", "08"),
+    ("Connecticut", "CT", "09"), ("Delaware", "DE", "10"),
+    ("District of Columbia", "DC", "11"), ("Florida", "FL", "12"),
+    ("Georgia", "GA", "13"), ("Hawaii", "HI", "15"),
+    ("Idaho", "ID", "16"), ("Illinois", "IL", "17"),
+    ("Indiana", "IN", "18"), ("Iowa", "IA", "19"),
+    ("Kansas", "KS", "20"), ("Kentucky", "KY", "21"),
+    ("Louisiana", "LA", "22"), ("Maine", "ME", "23"),
+    ("Maryland", "MD", "24"), ("Massachusetts", "MA", "25"),
+    ("Michigan", "MI", "26"), ("Minnesota", "MN", "27"),
+    ("Mississippi", "MS", "28"), ("Missouri", "MO", "29"),
+    ("Montana", "MT", "30"), ("Nebraska", "NE", "31"),
+    ("Nevada", "NV", "32"), ("New Hampshire", "NH", "33"),
+    ("New Jersey", "NJ", "34"), ("New Mexico", "NM", "35"),
+    ("New York", "NY", "36"), ("North Carolina", "NC", "37"),
+    ("North Dakota", "ND", "38"), ("Ohio", "OH", "39"),
+    ("Oklahoma", "OK", "40"), ("Oregon", "OR", "41"),
+    ("Pennsylvania", "PA", "42"), ("Rhode Island", "RI", "44"),
+    ("South Carolina", "SC", "45"), ("South Dakota", "SD", "46"),
+    ("Tennessee", "TN", "47"), ("Texas", "TX", "48"),
+    ("Utah", "UT", "49"), ("Vermont", "VT", "50"),
+    ("Virginia", "VA", "51"), ("Washington", "WA", "53"),
+    ("West Virginia", "WV", "54"), ("Wisconsin", "WI", "55"),
+    ("Wyoming", "WY", "56")
+]
+
+state_fips = {}
+
+for name, abbreviation, code in state_rows:
+    state_fips[normalize_column(name)] = code
+    state_fips[normalize_column(abbreviation)] = code
+
+
+def normalize_county_name(value):
+    name = normalize_column(value)
+
+    for suffix in [
+        "county", "parish", "borough",
+        "municipality", "censusarea"
+    ]:
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+
+    return name
+
+
+def get_state_fips(value):
+    state_name = normalize_column(value)
+
+    if state_name.isdigit():
+        return state_name.zfill(2)
+
+    return state_fips.get(state_name)
+
+
+# Load cached county and state boundaries.
+from pathlib import Path
+
+cache_folder = Path("_data")
+cache_folder.mkdir(exist_ok=True)
+
+cache_file = cache_folder / "county_map_cache.json"
+
+if cache_file.exists():
+
+    # Reuse the geographic data from the previous render.
+    with open(cache_file, "r", encoding="utf-8") as file:
+        cached_data = json.load(file)
+
+    county_geojson = cached_data["county_geojson"]
+    state_geojson = cached_data["state_geojson"]
+
+else:
+
+    # Download county boundaries only on the first render.
+    geojson_url = (
+        "https://raw.githubusercontent.com/plotly/datasets/"
+        "master/geojson-counties-fips.json"
+    )
+
+    with urllib.request.urlopen(geojson_url) as response:
+        county_geojson = json.loads(
+            response.read().decode("utf-8")
+        )
+
+    # Build state-level boundaries from county geometries.
+    state_geometries = {}
+
+    for feature in county_geojson["features"]:
+
+        state_code = str(
+            feature["properties"]["STATE"]
+        ).zfill(2)
+
+        county_code = str(
+            feature["properties"]["COUNTY"]
+        ).zfill(3)
+
+        feature["id"] = state_code + county_code
+
+        geometry = shape(feature["geometry"])
+
+        state_geometries.setdefault(
+            state_code, []
+        ).append(geometry)
+
+    state_geojson = {
+        "type": "FeatureCollection",
+        "features": []
+    }
+
+    for state_code, geometries in state_geometries.items():
+
+        combined_geometry = unary_union(geometries)
+
+        state_geojson["features"].append({
+            "type": "Feature",
+            "id": state_code,
+            "properties": {"STATE": state_code},
+            "geometry": mapping(combined_geometry)
+        })
+
+    # Save both boundary datasets for future renders.
+    with open(cache_file, "w", encoding="utf-8") as file:
+        json.dump({
+            "county_geojson": county_geojson,
+            "state_geojson": state_geojson
+        }, file)
+
+
+# Build county name-to-FIPS lookup.
+county_fips_lookup = {}
+ambiguous_counties = set()
+
+for feature in county_geojson["features"]:
+    properties = feature["properties"]
+
+    state_code = str(properties["STATE"]).zfill(2)
+    county_code = str(properties["COUNTY"]).zfill(3)
+    fips = state_code + county_code
+
+    feature["id"] = fips
+
+    county_name = properties["NAME"]
+    county_suffix = properties.get("LSAD", "")
+
+    possible_names = [
+        county_name,
+        str(county_name) + " " + str(county_suffix)
+    ]
+
+    for possible_name in possible_names:
+        normalized_name = normalize_county_name(
+            possible_name
+        )
+
+        key = (state_code, normalized_name)
+
+        if key in county_fips_lookup:
+            if county_fips_lookup[key] != fips:
+                ambiguous_counties.add(key)
+        else:
+            county_fips_lookup[key] = fips
+
+
+for key in ambiguous_counties:
+    county_fips_lookup.pop(key, None)
+
+
+# Manual county matching exceptions.
+county_fips_overrides = {
+    ("24", "baltimore"): "24510",
+    ("51", "bedford"): "51019",
+    ("51", "fairfax"): "51059",
+    ("51", "franklin"): "51067",
+    ("02", "juneaucityand"): "02110",
+    ("51", "richmond"): "51760",
+    ("02", "sitkacityand"): "02220",
+    ("29", "stlouis"): "29510"
+}
+
+
+# Find the per-capita personal income column.
+income_columns = [
+    column for column in df.columns
+    if "percapitapersonalincome" in normalize_column(column)
+]
+
+if not income_columns:
+    raise ValueError(
+        "Could not find the Per Capita Personal Income column."
+    )
+
+income_column = income_columns[0]
+
+
+# Aggregate income to one value per county and year.
+income_df = df[
+    ["State", "County", "Data Year", income_column]
+].copy()
+
+income_df["Data Year"] = pd.to_numeric(
+    income_df["Data Year"], errors="coerce"
+)
+
+income_df[income_column] = pd.to_numeric(
+    income_df[income_column], errors="coerce"
+)
+
+income_df = income_df.dropna(
+    subset=["State", "County", "Data Year", income_column]
+)
+
+income_df = (
+    income_df
+    .groupby(
+        ["State", "County", "Data Year"],
+        as_index=False
+    )[income_column]
+    .mean()
+    .rename(columns={
+        income_column: "per_capita_income"
+    })
+)
+
+
+# Assign income quartiles separately within each year.
+income_df["income_quartile"] = (
+    income_df.groupby("Data Year")["per_capita_income"]
+    .transform(
+        lambda values: pd.qcut(
+            values.rank(method="first"),
+            4,
+            labels=["Q1", "Q2", "Q3", "Q4"]
+        )
+    )
+)
+
+
+# Aggregate intake pressure by county, year, and species.
+pressure_records = []
+
+for species in ["All", "Canine", "Feline"]:
+
+    intake_column = find_metric_column(
+        species, "Live Intakes Net"
+    )
+
+    outcomes_column = find_metric_column(
+        species, "Live Outcomes"
+    )
+
+    pressure_species_df = df[
+        ["State", "County", "Data Year",
+         intake_column, outcomes_column]
+    ].copy()
+
+    pressure_species_df["Data Year"] = pd.to_numeric(
+        pressure_species_df["Data Year"],
+        errors="coerce"
+    )
+
+    pressure_species_df[intake_column] = pd.to_numeric(
+        pressure_species_df[intake_column],
+        errors="coerce"
+    ).fillna(0)
+
+    pressure_species_df[outcomes_column] = pd.to_numeric(
+        pressure_species_df[outcomes_column],
+        errors="coerce"
+    ).fillna(0)
+
+    pressure_species_df = (
+        pressure_species_df
+        .groupby(
+            ["State", "County", "Data Year"],
+            as_index=False
+        )[[intake_column, outcomes_column]]
+        .sum()
+    )
+
+    pressure_species_df = pressure_species_df.rename(
+        columns={
+            intake_column: "live_intakes_net",
+            outcomes_column: "live_outcomes"
+        }
+    )
+
+    pressure_species_df["Species Type"] = species
+
+    pressure_species_df["intake_surplus"] = (
+        pressure_species_df["live_intakes_net"]
+        - pressure_species_df["live_outcomes"]
+    )
+
+    pressure_species_df["intake_to_outcome_ratio"] = [
+        intake / outcomes if outcomes > 0 else None
+        for intake, outcomes in zip(
+            pressure_species_df["live_intakes_net"],
+            pressure_species_df["live_outcomes"]
+        )
+    ]
+
+    pressure_records.extend(
+        pressure_species_df.to_dict("records")
+    )
+
+pressure_df = pd.DataFrame(pressure_records)
+
+
+# Combine transfer totals with county income quartiles.
+transfer_map_df = pd.DataFrame(transfer_data)
+
+transfer_map_df["Data Year"] = pd.to_numeric(
+    transfer_map_df["Data Year"], errors="coerce"
+)
+
+transfer_map_df = transfer_map_df.merge(
+    income_df,
+    on=["State", "County", "Data Year"],
+    how="inner"
+)
+
+transfer_map_df = transfer_map_df.merge(
+    pressure_df,
+    on=["State", "County", "Data Year", "Species Type"],
+    how="left"
+)
+
+
+# Match transfer records to county FIPS codes.
+transfer_map_records = []
+unmatched_transfer_counties = set()
+
+for _, row in transfer_map_df.iterrows():
+    state_code = get_state_fips(row["State"])
+    county_name = normalize_county_name(row["County"])
+
+    fips = None
+
+    if state_code:
+        fips = county_fips_overrides.get(
+            (state_code, county_name)
+        )
+
+        if not fips:
+            fips = county_fips_lookup.get(
+                (state_code, county_name)
+            )
+
+    if not fips:
+        unmatched_transfer_counties.add(
+            str(row["County"]) + ", " + str(row["State"])
+        )
+        continue
+
+    transfer_map_records.append({
+        "state": str(row["State"]),
+        "county": str(row["County"]),
+        "year": str(int(row["Data Year"])),
+        "species": str(row["Species Type"]),
+        "fips": fips,
+        "transfers_in": float(row["transfers_in"]),
+        "transfers_out": float(row["transfers_out"]),
+        "income_quartile": str(row["income_quartile"]),
+        "per_capita_income": float(row["per_capita_income"]),
+        "intake_surplus": float(row["intake_surplus"]),
+        "intake_to_outcome_ratio": (
+            float(row["intake_to_outcome_ratio"])
+            if pd.notna(row["intake_to_outcome_ratio"])
+            else None
+        ),
+        "live_intakes_net": float(row["live_intakes_net"]),
+        "live_outcomes": float(row["live_outcomes"])
+    })
+
+
+# Convert map data and boundaries to JSON.
+transfer_map_json = json.dumps(
+    transfer_map_records,
+    allow_nan=False
+)
+
+transfer_map_json = (
+    transfer_map_json
+    .replace("<", "\\u003c")
+    .replace(">", "\\u003e")
+    .replace("&", "\\u0026")
+)
+
+county_geojson_json = json.dumps(county_geojson)
+state_geojson_json = json.dumps(state_geojson)
+
+
+# --------------------------------------------------
+# Display the Geographic & Income Comparison map
+# --------------------------------------------------
+
+geographic_map_html = """
+<style>
+.geographic-map-section {
+    margin: 30px 0 40px 0;
+    font-family: inherit;
+}
+
+.geographic-map-card {
+    background: #FFFFFF;
+    border-radius: 10px;
+    padding: 20px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.geographic-map-heading {
+    font-size: 22px;
+    font-weight: 600;
+    margin-bottom: 6px;
+}
+
+.geographic-map-description {
+    font-size: 13px;
+    color: #666;
+    line-height: 1.5;
+    margin-bottom: 18px;
+}
+
+.geographic-map-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.geographic-map-controls label {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.geographic-map-controls select {
+    padding: 8px 12px;
+    border: 1px solid #d5d9dd;
+    border-radius: 6px;
+    font-size: 13px;
+    background: white;
+}
+
+.geographic-view-button {
+    padding: 8px 12px;
+    border: 1px solid #d5d9dd;
+    border-radius: 6px;
+    background: #FFFFFF;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.geographic-map-summary {
+    font-size: 12px;
+    color: #666;
+    margin-bottom: 8px;
+}
+
+#transfer-geographic-map {
+    width: 100%;
+    min-height: 520px;
+}
+
+.geographic-map-note {
+    font-size: 12px;
+    color: #666;
+    line-height: 1.5;
+    margin-top: 12px;
+}
+
+.geographic-map-message {
+    padding: 15px;
+    background: #F2F3F5;
+    border-radius: 8px;
+    color: #555;
+    font-size: 14px;
+}
+
+@media (max-width: 600px) {
+    .geographic-map-card {
+        padding: 12px;
+    }
+
+    #transfer-geographic-map {
+        min-height: 400px;
+    }
+}
+</style>
+
+<div class="geographic-map-section">
+    <div class="geographic-map-card">
+
+        <div class="geographic-map-heading">
+            Geographic &amp; Income Comparison
+        </div>
+
+        <div class="geographic-map-description">
+            Explore county-level net transfer activity and its relationship
+            to local shelter intake pressure. Select a county to view its
+            transfer patterns, intake-to-outcome ratio, and intake surplus.
+        </div>
+
+        <div class="geographic-map-controls">
+
+
+            <label for="income-quartile-select">
+                Income Quartile:
+            </label>
+
+            <select id="income-quartile-select">
+                <option value="All">All Quartiles</option>
+                <option value="Q1">Q1 - Lowest Income</option>
+                <option value="Q2">Q2</option>
+                <option value="Q3">Q3</option>
+                <option value="Q4">Q4 - Highest Income</option>
+            </select>
+
+            <button
+                id="transfer-geographic-view-toggle"
+                type="button"
+                class="geographic-view-button">
+                Switch to State View
+            </button>
+
+        </div>
+
+        <div
+            id="transfer-geographic-map-summary"
+            class="geographic-map-summary">
+        </div>
+
+        <div id="transfer-geographic-map">
+            <div class="geographic-map-message">
+                Loading county map...
+            </div>
+        </div>
+
+        <div
+            id="transfer-geographic-details"
+            class="transfer-geographic-details">
+            Select a county on the map to view its details.
+        </div>
+
+        <div class="geographic-map-note">
+            Net transfers represent transfers in minus transfers out. Purple indicates net transfers out, white indicates balanced activity, and yellow indicates net transfers in. Income quartiles reflect county per-capita personal income for the selected year. Transfer counts represent activity reported by shelters within each county; they do not identify transfer origins or destinations. Net transfers in do not necessarily indicate available shelter capacity.
+        </div>
+
+    </div>
+</div>
+
+<script type="application/json" id="transfer-geographic-map-data">
+__TRANSFER_MAP_JSON__
+</script>
+
+<script type="application/json" id="transfer-county-geojson-data">
+__COUNTY_GEOJSON_JSON__
+</script>
+
+<script type="application/json" id="transfer-state-geojson-data">
+__STATE_GEOJSON_JSON__
+</script>
+
+<script>
+
+(function() {
+
+    console.time("Transfer map: JSON parsing");
+
+    const mapData = JSON.parse(
+        document.getElementById(
+            "transfer-geographic-map-data"
+        ).textContent
+    );
+
+    const countyGeoJSON = JSON.parse(
+        document.getElementById(
+            "transfer-county-geojson-data"
+        ).textContent
+    );
+
+    const stateGeoJSON = JSON.parse(
+        document.getElementById(
+            "transfer-state-geojson-data"
+        ).textContent
+    );
+    console.timeEnd("Transfer map: JSON parsing");
+
+    const mapContainer = document.getElementById(
+        "transfer-geographic-map"
+    );
+
+    const summary = document.getElementById(
+        "transfer-geographic-map-summary"
+    );
+
+    const details = document.getElementById(
+        "transfer-geographic-details"
+    );
+
+    const quartileSelect = document.getElementById(
+        "income-quartile-select"
+    );
+
+    const viewToggle = document.getElementById(
+        "transfer-geographic-view-toggle"
+    );
+
+    const params = new URLSearchParams(
+        window.location.search
+    );
+
+    function getParameter(...names) {
+        for (const name of names) {
+            const value = params.get(name);
+
+            if (value !== null && value !== "") {
+                return value;
+            }
+        }
+
+        return "";
+    }
+
+    const selectedState = getParameter("State", "state");
+    const selectedCounty = getParameter("County", "county");
+    const selectedYear = getParameter(
+        "Data Year", "DataYear", "year"
+    );
+    const selectedSpecies = getParameter(
+        "Species Type", "SpeciesType", "species"
+    ) || "All";
+
+    let isStateView = false;
+    let activeCountyFips = null;
+
+    function formatNumber(value) {
+        return Number(value).toLocaleString("en-US", {
+            maximumFractionDigits: 0
+        });
+    }
+
+    function formatRatio(value) {
+        return value === null || value === undefined
+            ? "Not available"
+            : Number(value).toFixed(2);
+    }
+
+    function renderCountyDetails(record) {
+
+        if (!record) {
+            details.textContent =
+                "Select a county on the map to view its details.";
+            return;
+        }
+
+        const netTransfers =
+            Number(record.transfers_in) -
+            Number(record.transfers_out);
+
+        const transferDescription =
+            netTransfers > 0
+                ? "Net receiver: more transfers in than out."
+                : netTransfers < 0
+                    ? "Net sender: more transfers out than in."
+                    : "Balanced: transfers in and out are equal.";
+
+        
+        details.innerHTML = `
+            <div class="county-detail-title">
+                ${record.county}, ${record.state}
+            </div>
+
+            <div class="county-detail-income">
+                Income quartile: ${record.income_quartile}
+                <span>Per-capita income: $${formatNumber(record.per_capita_income)}</span>
+            </div>
+
+            <div class="county-detail-grid">
+                <div>
+                    <strong>Transfers in</strong>
+                    <span>${formatNumber(record.transfers_in)}</span>
+                </div>
+                <div>
+                    <strong>Transfers out</strong>
+                    <span>${formatNumber(record.transfers_out)}</span>
+                </div>
+                <div>
+                    <strong>Net transfers</strong>
+                    <span>${netTransfers > 0 ? "+" : ""}${formatNumber(netTransfers)}</span>
+                </div>
+                
+                <div>
+                    <strong>Intake surplus</strong>
+                    <span>${formatNumber(record.intake_surplus)}</span>
+                </div>
+            </div>
+
+            <div class="county-detail-interpretation">
+                <strong>${transferDescription.split(":")[0]}:</strong>
+                ${transferDescription.split(":")[1]}
+            </div>
+        `;
+
+    }
+
+
+    function renderTransferGeographicMap() {
+
+        const selectedQuartile = quartileSelect.value;
+
+        const filteredData = mapData.filter(row =>
+            String(row.year) === String(selectedYear) &&
+            String(row.species) === String(selectedSpecies)
+        );
+
+        if (filteredData.length === 0) {
+            mapContainer.innerHTML = `
+                <div class="geographic-map-message">
+                    No county data is available for the
+                    selected year and species.
+                </div>
+            `;
+
+            summary.textContent = "";
+            details.textContent = "No county details available.";
+            return;
+        }
+
+        const rows = filteredData.filter(row =>
+            (selectedQuartile === "All" ||
+                row.income_quartile === selectedQuartile) &&
+            Number.isFinite(
+                Number(row.transfers_in) -
+                Number(row.transfers_out)
+            )
+        );
+
+        if (rows.length === 0) {
+            mapContainer.innerHTML = `
+                <div class="geographic-map-message">
+                    No transfer data is available for this
+                    income quartile and selection.
+                </div>
+            `;
+
+            summary.textContent = "";
+            details.textContent = "No county details available.";
+            return;
+        }
+
+        let selectedRecord = activeCountyFips
+            ? rows.find(row => row.fips === activeCountyFips)
+            : null;
+
+        if (!selectedRecord && selectedState && selectedCounty) {
+            selectedRecord = rows.find(row =>
+                row.state.toLowerCase() ===
+                    selectedState.toLowerCase() &&
+                row.county.toLowerCase() ===
+                    selectedCounty.toLowerCase()
+            );
+        }
+
+        if (selectedRecord) {
+            activeCountyFips = selectedRecord.fips;
+        }
+
+        const mapRows = isStateView && selectedRecord
+            ? rows.filter(row =>
+                row.state.toLowerCase() ===
+                selectedRecord.state.toLowerCase()
+            )
+            : rows;
+
+        const stateFeatures = isStateView && selectedRecord
+            ? stateGeoJSON.features.filter(feature =>
+                feature.id === selectedRecord.fips.substring(0, 2)
+            )
+            : stateGeoJSON.features;
+
+
+        // Calculate net transfers and a symmetric scale around zero.
+        const netValues = mapRows.map(row =>
+            Number(row.transfers_in) -
+            Number(row.transfers_out)
+        );
+
+        const maximumAbsoluteNet = Math.max(
+            ...netValues.map(value => Math.abs(value)),
+            1
+        );
+
+
+        // Purple = net sender; white = balanced; yellow = net receiver.
+        const colorScale = [
+            [0, "#5F72C7"],
+            [0.5, "#FFFFFF"],
+            [1, "#E6A817"]
+        ];
+
+        const countyTrace = {
+
+            type: "choropleth",
+
+            geojson: countyGeoJSON,
+
+            featureidkey: "id",
+
+            locations: mapRows.map(row => row.fips),
+
+            z: netValues,
+
+            zmin: -maximumAbsoluteNet,
+            zmax: maximumAbsoluteNet,
+
+            zmid: 0,
+
+            colorscale: colorScale,
+
+            marker: {
+                line: {
+                    color: "#FFFFFF",
+                    width: 0.35
+                }
+            },
+
+            colorbar: {
+                title: {
+                    text: "Net Transfers"
+                },
+                thickness: 14,
+                len: 0.75
+            },
+
+            customdata: mapRows.map(row => [
+                row.county,
+                row.state,
+                row.transfers_in,
+                row.transfers_out,
+                row.income_quartile,
+                row.per_capita_income
+            ]),
+
+            hovertemplate:
+                "<b>%{customdata[0]}, %{customdata[1]}</b><br>" +
+                "Net Transfers: %{z:,.0f}<br>" +
+                "Transfers In: %{customdata[2]:,.0f}<br>" +
+                "Transfers Out: %{customdata[3]:,.0f}<br>" +
+                "Income Quartile: %{customdata[4]}<br>" +
+                "Per Capita Income: $%{customdata[5]:,.0f}" +
+                "<extra></extra>"
+        };
+
+        const traces = [countyTrace];
+
+
+        // Draw state outlines.
+        traces.push({
+
+            type: "choropleth",
+
+            geojson: stateGeoJSON,
+
+            featureidkey: "id",
+
+            locations: stateFeatures.map(feature => feature.id),
+
+            z: stateFeatures.map(() => 0),
+
+            zmin: 0,
+            zmax: 1,
+
+            colorscale: [
+                [0, "rgba(0,0,0,0)"],
+                [1, "rgba(0,0,0,0)"]
+            ],
+
+            showscale: false,
+
+            marker: {
+                line: {
+                    color: "#777777",
+                    width: 0.8
+                }
+            },
+
+            hoverinfo: "skip"
+        });
+
+
+        // Highlight the selected county.
+        if (selectedRecord) {
+
+            traces.push({
+
+                type: "choropleth",
+
+                geojson: countyGeoJSON,
+
+                featureidkey: "id",
+
+                locations: [selectedRecord.fips],
+
+                z: [0],
+
+                zmin: 0,
+                zmax: 1,
+
+                colorscale: [
+                    [0, "rgba(0,0,0,0)"],
+                    [1, "rgba(0,0,0,0)"]
+                ],
+
+                showscale: false,
+
+                marker: {
+                    line: {
+                        color: "#E6A817",
+                        width: 2
+                    }
+                },
+
+                hoverinfo: "skip"
+            });
+        }
+
+
+        summary.textContent =
+            "Showing " + selectedYear +
+            " · " + selectedSpecies +
+            " · Net Transfers" +
+            " · " +
+            (selectedQuartile === "All"
+                ? "All income quartiles"
+                : selectedQuartile) +
+            " · " + rows.length +
+            " counties with data.";
+
+
+        renderCountyDetails(selectedRecord);
+
+
+        const layout = {
+
+            height: 570,
+
+            margin: {
+                l: 0,
+                r: 0,
+                t: 5,
+                b: 0
+            },
+
+            paper_bgcolor: "#FFFFFF",
+
+            geo: {
+                scope: "usa",
+
+                fitbounds: isStateView && selectedRecord
+                    ? "locations"
+                    : false,
+
+                projection: {
+                    type: "albers usa"
+                },
+
+                showlakes: true,
+                lakecolor: "#FFFFFF",
+                bgcolor: "#FFFFFF"
+            },
+
+            uirevision: isStateView
+                ? "transfer-state-view"
+                : "transfer-us-view"
+        };
+
+        const config = {
+            responsive: true,
+            displayModeBar: false
+        };
+
+        console.log("Map rows:", mapRows.length);
+        console.log("County GeoJSON features:", countyGeoJSON.features.length);
+        console.log("First county FIPS:", mapRows[0]?.fips);
+        console.log("First county net transfers:", netValues[0]);
+        console.log("Starting Plotly.react...");
+
+        const loadingMessage = mapContainer.querySelector(
+            ".geographic-map-message"
+        );
+
+        if (loadingMessage) {
+            loadingMessage.remove();
+        }
+
+        console.time("Transfer map: Plotly rendering");
+
+        window.Plotly.react(
+            mapContainer,
+            traces,
+            layout,
+            config
+        ).then(() => {
+            console.log("Plotly map rendered successfully.");
+            console.timeEnd("Transfer map: Plotly rendering");
+
+            // Add the county-selection interaction only once.
+            if (!mapContainer.dataset.clickHandlerAdded) {
+
+                mapContainer.on("plotly_click", event => {
+
+                    if (!event.points || !event.points.length) {
+                        return;
+                    }
+
+                    const clickedFips = event.points[0].location;
+
+                    const clickedRecord = rows.find(row =>
+                        row.fips === clickedFips
+                    );
+
+                    if (clickedRecord) {
+                        activeCountyFips = clickedRecord.fips;
+                        renderTransferGeographicMap();
+                    }
+
+                });
+
+                mapContainer.dataset.clickHandlerAdded = "true";
+            }
+
+        }).catch(error => {
+            console.error(
+                "County map rendering failed:",
+                error
+            );
+
+            mapContainer.innerHTML = `
+                <div class="geographic-map-message">
+                    The county map could not be displayed.
+                    Check the browser console for details.
+                </div>
+            `;
+        });
+
+        }
+
+
+        quartileSelect.addEventListener(
+            "change",
+            renderTransferGeographicMap
+        );
+
+
+        viewToggle.addEventListener("click", () => {
+
+            isStateView = !isStateView;
+
+            viewToggle.textContent = isStateView
+                ? "Switch to U.S. View"
+                : "Switch to State View";
+
+            renderTransferGeographicMap();
+
+        });
+
+
+
+    // Load Plotly using the same workaround as the
+    // existing County Benchmarking map.
+    const originalDefine = window.define;
+
+    window.define = undefined;
+
+    console.time("Transfer map: Plotly download");
+
+    const plotlyScript = document.createElement("script");
+
+    plotlyScript.src =
+        "https://cdn.plot.ly/plotly-2.35.2.min.js";
+
+    plotlyScript.onload = function() {
+        console.timeEnd("Transfer map: Plotly download");
+
+        window.define = originalDefine;
+
+        console.log(
+            "Plotly loaded:",
+            typeof window.Plotly
+        );
+
+        console.log("Starting initial transfer map render.");
+
+        renderTransferGeographicMap();
+
+    };
+
+    plotlyScript.onerror = function() {
+
+        window.define = originalDefine;
+
+        mapContainer.innerHTML =
+            "Unable to load the mapping library. Please refresh the page.";
+
+    };
+
+    document.head.appendChild(plotlyScript);
+
+})();
+</script>
+"""
+
+display(HTML(
+    geographic_map_html
+    .replace("__TRANSFER_MAP_JSON__", transfer_map_json)
+    .replace("__COUNTY_GEOJSON_JSON__", county_geojson_json)
+    .replace("__STATE_GEOJSON_JSON__", state_geojson_json)
+))
+
+```
+
+<script>
+
+(function() {
+    console.log("Transfer map script started.");
+
+    const data = JSON.parse(
+        document.getElementById("transfer-data").textContent
+    );
+
+    const chart = document.getElementById("transfer-chart");
+
+    const savedFilters = sessionStorage.getItem("shelterFilters") || "";
+
+    const params = new URLSearchParams(savedFilters);
+    const urlParams = new URLSearchParams(window.location.search);
+
+    // URL parameters take priority over saved filters.
+    urlParams.forEach((value, key) => {
+        params.set(key, value);
+    });
+
+    function getParameter(...names) {
+        for (const name of names) {
+            if (params.has(name)) {
+                return params.get(name);
+            }
+        }
+        return null;
+    }
+
+    const selectedState = getParameter("State", "state");
+    const selectedCounty = getParameter("County", "county");
+    const selectedYear = Number(
+        getParameter("Data Year", "DataYear", "year")
+    );
+
+    const selectedSpecies =
+        getParameter("Species Type", "SpeciesType", "species") || "All";
+
+
+    // Filter data for the selected county and species.
+    const countyData = data.filter(row =>
+        row.State === selectedState &&
+        row.County === selectedCounty &&
+        row["Species Type"] === selectedSpecies
+    );
+
+    const years = [2019, 2020, 2021, 2022, 2023, 2024];
+
+    const yearlyData = years.map(year => {
+
+        const record = countyData.find(
+            row => Number(row["Data Year"]) === year
+        );
+
+        const transfersIn = record
+            ? Number(record.transfers_in) || 0
+            : 0;
+
+        const transfersOut = record
+            ? Number(record.transfers_out) || 0
+            : 0;
+
+        return {
+            year: year,
+            transfersIn: transfersIn,
+            transfersOut: transfersOut,
+            netTransfers: transfersIn - transfersOut
+        };
+
+    });
+
+
+    // Check whether county data is available.
+    if (!countyData.length) {
+
+        chart.innerHTML = `
+            <p class="transfer-message">
+                No transfer data is available for the selected county
+                and species.
+            </p>
+        `;
+
+        return;
+    }
+
+
+    // Chart dimensions.
+    const width = 1000;
+    const height = 480;
+
+    const margin = {
+        top: 45,
+        right: 35,
+        bottom: 105,
+        left: 150
+    };
+
+    const plotWidth = width - margin.left - margin.right;
+    const plotHeight = 270;
+
+    const maxValue = Math.max(
+        1,
+        ...yearlyData.map(d =>
+            Math.max(d.transfersIn, d.transfersOut)
+        )
+    );
+
+    const roundedMax = Math.ceil(maxValue / 100) * 100 || 100;
+
+    const scaleY = value =>
+        plotHeight - (value / roundedMax) * plotHeight;
+
+    const groupWidth = plotWidth / years.length;
+    const barWidth = 32;
+    const barGap = 8;
+
+    const formatNumber = value =>
+        Math.round(value).toLocaleString("en-US");
+
+
+    let svg = `
+        <svg
+            viewBox="0 0 ${width} ${height}"
+            class="transfer-svg"
+            role="img"
+            aria-label="Annual transfers into and out of the selected county from 2019 through 2024"
+        >
+    `;
+
+
+    // Highlight the selected year.
+    const selectedIndex = years.indexOf(selectedYear);
+
+    if (selectedIndex !== -1) {
+
+        const highlightX =
+            margin.left + selectedIndex * groupWidth + 5;
+
+        svg += `
+            <rect
+                x="${highlightX}"
+                y="${margin.top - 15}"
+                width="${groupWidth - 10}"
+                height="${plotHeight + 105}"
+                rx="6"
+                fill="#E6A817"
+                opacity="0.10"
+            />
+        `;
+    }
+
+
+    // Y-axis gridlines and labels.
+    for (let i = 0; i <= 4; i++) {
+
+        const value = roundedMax * (i / 4);
+        const y = margin.top + scaleY(value);
+
+        svg += `
+            <line
+                x1="${margin.left}"
+                y1="${y}"
+                x2="${width - margin.right}"
+                y2="${y}"
+                stroke="#D9DCE3"
+                stroke-width="1"
+            />
+
+            <text
+                x="${margin.left - 12}"
+                y="${y + 4}"
+                text-anchor="end"
+                class="transfer-axis-label"
+            >
+                ${formatNumber(value)}
+            </text>
+        `;
+    }
+
+
+    // Draw the paired bars for each year.
+    yearlyData.forEach((d, i) => {
+
+        const centerX =
+            margin.left + i * groupWidth + groupWidth / 2;
+
+        const inX = centerX - barWidth - barGap / 2;
+        const outX = centerX + barGap / 2;
+
+        const inHeight =
+            plotHeight - scaleY(d.transfersIn);
+
+        const outHeight =
+            plotHeight - scaleY(d.transfersOut);
+
+        const inY = margin.top + scaleY(d.transfersIn);
+        const outY = margin.top + scaleY(d.transfersOut);
+
+        const isSelected = d.year === selectedYear;
+
+        svg += `
+
+            <rect
+                x="${inX}"
+                y="${inY}"
+                width="${barWidth}"
+                height="${inHeight}"
+                fill="#5F72C7"
+                rx="3"
+            />
+
+            <rect
+                x="${outX}"
+                y="${outY}"
+                width="${barWidth}"
+                height="${outHeight}"
+                fill="#E6A817"
+                rx="3"
+            />
+
+            <text
+                x="${centerX}"
+                y="${margin.top + plotHeight + 25}"
+                text-anchor="middle"
+                class="transfer-year-label"
+                font-weight="${isSelected ? "700" : "400"}"
+                fill="${isSelected ? "#9B6900" : "#333333"}"
+            >
+                ${d.year}
+            </text>
+
+        `;
+
+    });
+
+    // Add a separate net transfers summary row.
+    svg += `
+        <line
+            x1="${margin.left}"
+            y1="${margin.top + plotHeight + 48}"
+            x2="${width - margin.right}"
+            y2="${margin.top + plotHeight + 48}"
+            stroke="#D9DCE3"
+            stroke-width="1"
+        />
+
+        <text
+            x="${margin.left - 12}"
+            y="${margin.top + plotHeight + 80}"
+            text-anchor="end"
+            class="transfer-net-label"
+            font-weight="600"
+        >
+            Net Transfers
+        </text>
+    `;
+
+    yearlyData.forEach((d, i) => {
+        const centerX =
+            margin.left + i * groupWidth + groupWidth / 2;
+
+        const isSelected = d.year === selectedYear;
+
+        svg += `
+            <text
+                x="${centerX}"
+                y="${margin.top + plotHeight + 80}"
+                text-anchor="middle"
+                class="transfer-net-label"
+                font-weight="${isSelected ? "700" : "400"}"
+                fill="${isSelected ? "#9B6900" : "#333333"}"
+            >
+                ${formatNumber(d.netTransfers)}
+            </text>
+        `;
+    });
+
+
+    // Axis descriptions.
+    svg += `
+
+        <text
+            x="20"
+            y="${margin.top + plotHeight / 2}"
+            transform="rotate(-90 20 ${margin.top + plotHeight / 2})"
+            text-anchor="middle"
+            class="transfer-axis-label"
+        >
+            Number of Transfers
+        </text>
+
+    `;
+
+
+    svg += `</svg>`;
+
+
+    // Chart heading and legend.
+    const locationLabel = selectedCounty + ", " + selectedState;
+
+    chart.innerHTML = `
+
+        <div class="transfer-chart-header">
+            <div class="transfer-location-title">
+                ${locationLabel}
+            </div>
+        </div>
+
+        <div class="transfer-legend">
+
+            <span>
+                <span class="transfer-legend-color transfer-in-color"></span>
+                Transfers In
+            </span>
+
+            <span>
+                <span class="transfer-legend-color transfer-out-color"></span>
+                Transfers Out
+            </span>
+
+        </div>
+
+        ${svg}
+
+        <div class="transfer-net-description">
+            <strong>Net Transfers:</strong>
+            The values below each year show transfers in minus transfers out.
+        </div>
+    `;
+})();
+
+</script>
+
+
+```{python}
+#| echo: false
+
+# --------------------------------------------------
+# 1. Find the per-capita income and shelter ID columns
+# --------------------------------------------------
+
+income_columns = [
+    col for col in df.columns
+    if "percapitapersonalincome" in normalize_column(col)
+]
+
+if not income_columns:
+    raise ValueError("Per-capita personal income column not found.")
+
+income_column = income_columns[0]
+
+shelter_id_column = next(
+    (
+        col for col in df.columns
+        if normalize_column(col) == "orgnameid"
+    ),
+    None
+)
+
+
+# --------------------------------------------------
+# 2. Calculate county income and state-specific quartiles
+# --------------------------------------------------
+
+income_lookup = df[
+    ["State", "County", "Data Year", income_column]
+].copy()
+
+income_lookup["State"] = (
+    income_lookup["State"].astype("string").str.strip()
+)
+
+income_lookup["County"] = (
+    income_lookup["County"].astype("string").str.strip()
+)
+
+income_lookup["Data Year"] = pd.to_numeric(
+    income_lookup["Data Year"], errors="coerce"
+)
+
+income_lookup[income_column] = pd.to_numeric(
+    income_lookup[income_column].astype(str).str.replace(
+        r"[$,]", "", regex=True
+    ),
+    errors="coerce"
+)
+
+income_lookup = (
+    income_lookup
+    .dropna(subset=["State", "County", "Data Year", income_column])
+    .groupby(
+        ["State", "County", "Data Year"],
+        as_index=False
+    )[income_column]
+    .mean()
+    .rename(columns={
+        income_column: "per_capita_income"
+    })
+)
+
+# Assign quartiles separately within each state and year.
+income_lookup["income_quartile"] = ""
+
+for (state, year), group in income_lookup.groupby(
+    ["State", "Data Year"]
+):
+
+    ranked_income = group["per_capita_income"].rank(
+        method="first"
+    )
+
+    if len(group) >= 4:
+        quartiles = pd.qcut(
+            ranked_income,
+            4,
+            labels=["Q1", "Q2", "Q3", "Q4"]
+        ).astype(str)
+
+        income_lookup.loc[
+            group.index, "income_quartile"
+        ] = quartiles.to_numpy()
+
+
+# --------------------------------------------------
+# 3. Aggregate shelter measures by county
+# --------------------------------------------------
+
+regional_records = []
+
+for species in ["All", "Canine", "Feline"]:
+
+    metric_columns = {
+        "net_intakes": find_metric_column(
+            species, "Live Intakes Net"
+        ),
+        "live_outcomes": find_metric_column(
+            species, "Live Outcomes"
+        ),
+        "transfers_in": find_metric_column(
+            species, "Live Intakes Transferred In"
+        ),
+        "transfers_out": find_metric_column(
+            species, "Live Outcomes Transferred Out"
+        )
+    }
+
+    selected_columns = [
+        "State", "County", "Data Year"
+    ] + list(metric_columns.values())
+
+    if shelter_id_column:
+        selected_columns.append(shelter_id_column)
+
+    working_df = df[selected_columns].copy()
+
+    working_df["State"] = (
+        working_df["State"].astype("string").str.strip()
+    )
+
+    working_df["County"] = (
+        working_df["County"].astype("string").str.strip()
+    )
+
+    working_df["Data Year"] = pd.to_numeric(
+        working_df["Data Year"], errors="coerce"
+    )
+
+    working_df = working_df.dropna(
+        subset=["State", "County", "Data Year"]
+    )
+
+    working_df = working_df[
+        working_df["Data Year"].between(2019, 2024)
+    ]
+
+    for column in metric_columns.values():
+        working_df[column] = pd.to_numeric(
+            working_df[column], errors="coerce"
+        ).fillna(0)
+
+    # Count distinct reporting shelters when an ID is available.
+    if shelter_id_column:
+        working_df["_shelter_id"] = (
+            working_df[shelter_id_column]
+            .astype("string")
+            .str.strip()
+            .replace("", pd.NA)
+        )
+
+        shelter_count = (
+            lambda values:
+            values.nunique(dropna=True) + values.isna().sum()
+        )
+
+    # Otherwise, count the available shelter records.
+    else:
+        working_df["_shelter_id"] = working_df["State"]
+        shelter_count = "size"
+
+    county_data = (
+        working_df
+        .groupby(
+            ["State", "County", "Data Year"],
+            as_index=False
+        )
+        .agg(
+            net_intakes=(metric_columns["net_intakes"], "sum"),
+            live_outcomes=(metric_columns["live_outcomes"], "sum"),
+            transfers_in=(metric_columns["transfers_in"], "sum"),
+            transfers_out=(metric_columns["transfers_out"], "sum"),
+            reporting_shelters=("_shelter_id", shelter_count)
+        )
+    )
+
+    county_data = county_data[
+        county_data["reporting_shelters"] > 0
+    ].copy()
+
+    # Calculate county-level measures.
+    county_data["intake_surplus"] = (
+        county_data["net_intakes"]
+        - county_data["live_outcomes"]
+    )
+
+    county_data["net_transfers"] = (
+        county_data["transfers_in"]
+        - county_data["transfers_out"]
+    )
+
+    # Calculate measures per reporting shelter.
+    county_data["intake_surplus_per_shelter"] = (
+        county_data["intake_surplus"]
+        / county_data["reporting_shelters"]
+    )
+
+    county_data["transfers_in_per_shelter"] = (
+        county_data["transfers_in"]
+        / county_data["reporting_shelters"]
+    )
+
+    county_data["Species Type"] = species
+
+    # Attach county income and state-specific quartile.
+    county_data = county_data.merge(
+        income_lookup,
+        on=["State", "County", "Data Year"],
+        how="inner"
+    )
+
+    # Save the records for the interactive chart.
+    for _, row in county_data.iterrows():
+
+        if not row["income_quartile"]:
+            continue
+
+        regional_records.append({
+            "state": str(row["State"]),
+            "county": str(row["County"]),
+            "year": str(int(row["Data Year"])),
+            "species": species,
+            "income_quartile": str(row["income_quartile"]),
+            "per_capita_income": float(row["per_capita_income"]),
+            "reporting_shelters": int(row["reporting_shelters"]),
+            "intake_surplus": float(row["intake_surplus"]),
+            "transfers_in": float(row["transfers_in"]),
+            "transfers_out": float(row["transfers_out"]),
+            "net_transfers": float(row["net_transfers"]),
+            "intake_surplus_per_shelter": float(
+                row["intake_surplus_per_shelter"]
+            ),
+            "transfers_in_per_shelter": float(
+                row["transfers_in_per_shelter"]
+            )
+        })
+
+
+# --------------------------------------------------
+# 4. Convert chart data to JSON
+# --------------------------------------------------
+
+regional_json = json.dumps(
+    regional_records,
+    allow_nan=False
+)
+
+regional_json = (
+    regional_json
+    .replace("<", "\\u003c")
+    .replace(">", "\\u003e")
+    .replace("&", "\\u0026")
+)
+
+
+# --------------------------------------------------
+# 5. Create the Regional Comparisons chart
+# --------------------------------------------------
+
+regional_chart_html = """
+
+<style>
+
+.regional-chart-section {
+    margin: 30px 0 40px 0;
+}
+
+.regional-chart-card {
+    background: #FFFFFF;
+    border-radius: 10px;
+    padding: 20px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.regional-chart-title {
+    font-size: 18px;
+    font-weight: 650;
+    margin-bottom: 6px;
+}
+
+.regional-chart-description {
+    font-size: 13px;
+    color: #666666;
+    line-height: 1.5;
+    margin-bottom: 14px;
+}
+
+.regional-chart-summary {
+    font-size: 12px;
+    color: #666666;
+    margin-bottom: 8px;
+}
+
+#regional-income-chart svg {
+    width: 100%;
+    height: auto;
+    display: block;
+}
+
+.regional-axis-label {
+    font-size: 13px;
+    fill: #444444;
+}
+
+.regional-tick-label {
+    font-size: 11px;
+    fill: #666666;
+}
+
+.regional-grid-line {
+    stroke: #E0E2E7;
+    stroke-width: 1;
+}
+
+.regional-zero-line {
+    stroke: #777777;
+    stroke-width: 1.5;
+    stroke-dasharray: 5 4;
+}
+
+.regional-dot {
+    cursor: pointer;
+    transition: r 0.12s ease;
+}
+
+.regional-dot:hover {
+    stroke: #222222;
+    stroke-width: 2.5;
+}
+
+.regional-income-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin: 8px 0 14px 0;
+    font-size: 12px;
+}
+
+.regional-income-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.regional-income-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.regional-chart-wrap {
+    position: relative;
+}
+
+#regional-income-tooltip {
+    display: none;
+    position: absolute;
+    z-index: 10;
+    background: #FFFFFF;
+    border: 1px solid #D9DCE3;
+    border-radius: 7px;
+    padding: 12px 14px;
+    box-shadow: 0 3px 12px rgba(0,0,0,0.14);
+    font-size: 12px;
+    line-height: 1.6;
+    color: #333333;
+    pointer-events: none;
+    max-width: 290px;
+}
+
+#regional-income-tooltip strong {
+    font-size: 14px;
+}
+
+#regional-income-tooltip hr {
+    border: 0;
+    border-top: 1px solid #E0E2E7;
+    margin: 6px 0;
+}
+
+.regional-chart-note {
+    font-size: 12px;
+    color: #666666;
+    line-height: 1.5;
+    margin-top: 12px;
+}
+
+.regional-chart-message {
+    padding: 16px;
+    background: #F2F3F5;
+    border-radius: 8px;
+    font-size: 14px;
+    color: #555555;
+}
+
+</style>
+
+
+<div class="regional-chart-section">
+
+    <div class="regional-chart-card">
+
+        <div class="regional-chart-title">
+            Regional Income & Intake Pressure Comparisons
+        </div>
+
+        <div class="regional-chart-description">
+            Explore how county intake surplus and transfer activity
+            compare across income levels within the selected state.
+            Each dot represents one county.
+        </div>
+
+        <div class="regional-income-legend">
+
+            <span>
+                <span class="regional-income-dot"
+                      style="background:#AEB8E8;"></span>
+                Q1 – Lowest income
+            </span>
+
+            <span>
+                <span class="regional-income-dot"
+                      style="background:#5F72C7;"></span>
+                Q2
+            </span>
+
+            <span>
+                <span class="regional-income-dot"
+                      style="background:#F3D27A;"></span>
+                Q3
+            </span>
+
+            <span>
+                <span class="regional-income-dot"
+                      style="background:#E6A817;"></span>
+                Q4 – Highest income
+            </span>
+
+        </div>
+
+        <div
+            id="regional-chart-summary"
+            class="regional-chart-summary">
+        </div>
+
+        <div class="regional-chart-wrap"
+             id="regional-chart-wrap">
+
+            <div id="regional-income-chart">
+                <div class="regional-chart-message">
+                    Loading regional comparison...
+                </div>
+            </div>
+
+            <div id="regional-income-tooltip"></div>
+
+        </div>
+
+        <div class="regional-chart-note">
+            Intake surplus equals net live intakes minus live outcomes.
+            Both chart axes show county totals divided by the number
+            of reporting shelters. Income quartiles are calculated
+            among counties within the selected state and year.
+            Transfer counts represent activity reported by shelters
+            located in each county; they do not identify transfer
+            destinations or confirm available shelter capacity.
+            Contact individual shelters to verify availability.
+        </div>
+
+    </div>
+
+</div>
+
+
+<script type="application/json" id="regional-comparison-data">
+__REGIONAL_DATA_JSON__
+</script>
+
+
+<script>
+
+(function() {
+
+    const data = JSON.parse(
+        document.getElementById(
+            "regional-comparison-data"
+        ).textContent
+    );
+
+    const chart = document.getElementById(
+        "regional-income-chart"
+    );
+
+    const summary = document.getElementById(
+        "regional-chart-summary"
+    );
+
+    const wrap = document.getElementById(
+        "regional-chart-wrap"
+    );
+
+    const tooltip = document.getElementById(
+        "regional-income-tooltip"
+    );
+
+    const params = new URLSearchParams(
+        window.location.search
+    );
+
+    function getParameter(...names) {
+
+        for (const name of names) {
+
+            const value = params.get(name);
+
+            if (value !== null && value !== "") {
+                return value;
+            }
+        }
+
+        return "";
+    }
+
+    const selectedState = getParameter("State", "state");
+
+    const selectedCounty = getParameter("County", "county");
+
+    const selectedYear = getParameter(
+        "Data Year", "DataYear", "year"
+    );
+
+    const selectedSpecies = getParameter(
+        "Species Type", "SpeciesType", "species"
+    ) || "All";
+
+
+    // Filter to the selected state, year, and species.
+    const rows = data.filter(row =>
+        row.state.toLowerCase() === selectedState.toLowerCase() &&
+        String(row.year) === String(selectedYear) &&
+        row.species === selectedSpecies
+    );
+
+
+    if (!selectedState || !selectedYear) {
+
+        chart.innerHTML = `
+            <div class="regional-chart-message">
+                Select a state and year on the Data Input page
+                to view regional comparisons.
+            </div>
+        `;
+
+        return;
+    }
+
+
+    if (rows.length === 0) {
+
+        chart.innerHTML = `
+            <div class="regional-chart-message">
+                No county comparison data is available for
+                this state, year, and species selection.
+            </div>
+        `;
+
+        return;
+    }
+
+
+    // Chart dimensions.
+    const width = 1000;
+    const height = 620;
+
+    const margin = {
+        top: 35,
+        right: 35,
+        bottom: 95,
+        left: 105
+    };
+
+    const plotWidth = width - margin.left - margin.right;
+    const plotHeight = height - margin.top - margin.bottom;
+
+
+    // Set the horizontal scale to include zero.
+    const xValues = rows.map(row =>
+        Number(row.intake_surplus_per_shelter)
+    );
+
+    let xMin = Math.min(0, ...xValues);
+    let xMax = Math.max(0, ...xValues);
+
+    if (xMin === xMax) {
+        xMin -= 1;
+        xMax += 1;
+    }
+
+    const xPadding = (xMax - xMin) * 0.10;
+
+    xMin -= xPadding;
+    xMax += xPadding;
+
+
+    // Transfers in cannot be negative.
+    const yValues = rows.map(row =>
+        Number(row.transfers_in_per_shelter)
+    );
+
+    const yMax = Math.max(...yValues, 1) * 1.10;
+
+
+    const scaleX = value =>
+        margin.left +
+        ((value - xMin) / (xMax - xMin)) * plotWidth;
+
+    const scaleY = value =>
+        margin.top +
+        plotHeight -
+        (value / yMax) * plotHeight;
+
+
+    const formatNumber = value =>
+        Number(value).toLocaleString("en-US", {
+            maximumFractionDigits: 1
+        });
+
+    const formatTotal = value =>
+        Math.round(Number(value)).toLocaleString("en-US");
+
+
+    // Income quartile colors.
+    const quartileColors = {
+        "Q1": "#AEB8E8",
+        "Q2": "#5F72C7",
+        "Q3": "#F3D27A",
+        "Q4": "#E6A817"
+    };
+
+
+    // Start the SVG.
+    let svg = `
+        <svg
+            viewBox="0 0 ${width} ${height}"
+            xmlns="http://www.w3.org/2000/svg"
+            role="img"
+            aria-label="County intake surplus compared with transfers in"
+        >
+    `;
+
+
+    // Horizontal axis gridlines and labels.
+    for (let i = 0; i <= 4; i++) {
+
+        const value = xMin + (xMax - xMin) * (i / 4);
+        const x = scaleX(value);
+
+        svg += `
+            <line
+                x1="${x}"
+                y1="${margin.top}"
+                x2="${x}"
+                y2="${margin.top + plotHeight}"
+                class="regional-grid-line"
+            />
+
+            <text
+                x="${x}"
+                y="${margin.top + plotHeight + 22}"
+                text-anchor="middle"
+                class="regional-tick-label"
+            >
+                ${formatNumber(value)}
+            </text>
+        `;
+    }
+
+
+    // Vertical axis gridlines and labels.
+    for (let i = 0; i <= 4; i++) {
+
+        const value = yMax * (i / 4);
+        const y = scaleY(value);
+
+        svg += `
+            <line
+                x1="${margin.left}"
+                y1="${y}"
+                x2="${margin.left + plotWidth}"
+                y2="${y}"
+                class="regional-grid-line"
+            />
+
+            <text
+                x="${margin.left - 12}"
+                y="${y + 4}"
+                text-anchor="end"
+                class="regional-tick-label"
+            >
+                ${formatNumber(value)}
+            </text>
+        `;
+    }
+
+
+    // Highlight zero intake surplus.
+    if (xMin <= 0 && xMax >= 0) {
+
+        const zeroX = scaleX(0);
+
+        svg += `
+            <line
+                x1="${zeroX}"
+                y1="${margin.top}"
+                x2="${zeroX}"
+                y2="${margin.top + plotHeight}"
+                class="regional-zero-line"
+            />
+        `;
+    }
+
+
+    // Draw county dots.
+    rows.forEach((row, index) => {
+
+        const x = scaleX(
+            Number(row.intake_surplus_per_shelter)
+        );
+
+        const y = scaleY(
+            Number(row.transfers_in_per_shelter)
+        );
+
+        const isSelected =
+            row.county.toLowerCase() ===
+            selectedCounty.toLowerCase();
+
+        const radius = isSelected ? 10 : 7;
+
+        const color =
+            quartileColors[row.income_quartile] || "#999999";
+
+        svg += `
+            <circle
+                class="regional-dot"
+                data-index="${index}"
+                cx="${x}"
+                cy="${y}"
+                r="${radius}"
+                fill="${color}"
+                stroke="${isSelected ? "#222222" : "#FFFFFF"}"
+                stroke-width="${isSelected ? 2.5 : 1.2}"
+            >
+                <title>${row.county}, ${row.state}</title>
+            </circle>
+        `;
+
+    });
+
+
+    // Axis labels.
+    svg += `
+
+        <text
+            x="${margin.left + plotWidth / 2}"
+            y="${height - 25}"
+            text-anchor="middle"
+            class="regional-axis-label"
+        >
+            Intake Surplus per Reporting Shelter
+        </text>
+
+        <text
+            x="22"
+            y="${margin.top + plotHeight / 2}"
+            transform="rotate(-90 22 ${margin.top + plotHeight / 2})"
+            text-anchor="middle"
+            class="regional-axis-label"
+        >
+            Transfers In per Reporting Shelter
+        </text>
+
+    `;
+
+    svg += "</svg>";
+
+
+    // Display the chart.
+    chart.innerHTML = svg;
+
+    summary.textContent =
+        rows.length + " counties · " +
+        selectedState + " · " +
+        selectedYear + " · " +
+        selectedSpecies;
+
+
+    // Safely format county names in the hover tooltip.
+    function escapeHTML(value) {
+        return String(value).replace(/[&<>"']/g, character => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+        })[character]);
+    }
+
+
+    // Show detailed information when hovering over a county.
+    function showTooltip(event, row) {
+
+        tooltip.innerHTML = `
+
+            <strong>
+                ${escapeHTML(row.county)}, ${escapeHTML(row.state)}
+            </strong>
+
+            <div>
+                Income: ${escapeHTML(row.income_quartile)}
+                · $${formatTotal(row.per_capita_income)}
+            </div>
+
+            <div>
+                Reporting shelters:
+                ${formatTotal(row.reporting_shelters)}
+            </div>
+
+            <hr>
+
+            <div>
+                Intake surplus:
+                ${formatTotal(row.intake_surplus)}
+                total
+            </div>
+
+            <div>
+                Intake surplus per shelter:
+                ${formatNumber(row.intake_surplus_per_shelter)}
+            </div>
+
+            <div>
+                Transfers in:
+                ${formatTotal(row.transfers_in)}
+                total
+                (${formatNumber(row.transfers_in_per_shelter)}
+                per shelter)
+            </div>
+
+            <div>
+                Transfers out:
+                ${formatTotal(row.transfers_out)}
+                total
+                (${formatNumber(
+                    row.transfers_out / row.reporting_shelters
+                )}
+                per shelter)
+            </div>
+
+            <div>
+                Net transfers:
+                ${formatTotal(row.net_transfers)}
+            </div>
+
+        `;
+
+        tooltip.style.display = "block";
+
+        const rect = wrap.getBoundingClientRect();
+
+        let left = event.clientX - rect.left + 14;
+        let top = event.clientY - rect.top + 14;
+
+        left = Math.min(
+            left,
+            wrap.clientWidth - tooltip.offsetWidth - 8
+        );
+
+        top = Math.min(
+            top,
+            wrap.clientHeight - tooltip.offsetHeight - 8
+        );
+
+        tooltip.style.left = Math.max(8, left) + "px";
+        tooltip.style.top = Math.max(8, top) + "px";
+    }
+
+
+    chart.querySelectorAll(".regional-dot").forEach(dot => {
+
+        const row = rows[Number(dot.dataset.index)];
+
+        dot.addEventListener("mouseenter", event => {
+            showTooltip(event, row);
+        });
+
+        dot.addEventListener("mousemove", event => {
+            showTooltip(event, row);
+        });
+
+        dot.addEventListener("mouseleave", () => {
+            tooltip.style.display = "none";
+        });
+
+    });
+
+})();
+
+</script>
+
+"""
+
+display(HTML(
+    regional_chart_html.replace(
+        "__REGIONAL_DATA_JSON__",
+        regional_json
+    )
+))
+```

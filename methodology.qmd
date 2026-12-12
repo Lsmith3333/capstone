@@ -1,0 +1,179 @@
+---
+title: "About the Data"
+jupyter: python3
+format:
+  html:
+    toc: false
+    css: styles.css
+---
+
+## Project Purpose
+
+Shelter Insights is an analytical tool for animal shelter administrators. It helps users compare a shelter's intake and outcome activity with reporting organizations in its county and state, while providing additional economic and historical context.
+
+The project explores the following question:
+
+<div class="guiding-question">
+
+  Is county-level per capita personal income negatively associated with shelter intake surpluses, and can this relationship help individual shelters develop strategies for transferring animals to alleviate overcrowding and bottlenecks?
+
+</div>
+
+By combining animal shelter records with county-level personal income data, the dashboard helps users identify patterns, make regional comparisons, and explore questions about coordinated transfers. It is intended to support informed discussion—not make operational decisions, identify specific transfer partners, or establish that economic conditions cause differences in shelter outcomes.
+
+## Data Sources
+
+Shelter Insights combines two publicly documented datasets.
+
+### Animal shelter intake and outcome data
+
+**Source:** Best Friends Animal Society
+
+[**Intake and Outcome Data from US Animal Shelters**](https://zenodo.org/records/22902724)
+
+The dataset contains annual, organization-level dog and cat intake and outcome records for 2019–2024. It includes live intakes, live outcomes, transfers, and other shelter activity. The original Zenodo record also provides a data dictionary.
+
+**Citation:**  
+Best Friends Animal Society. (2026). *Intake and Outcome Data from US Animal Shelters* [Data set]. Zenodo. https://doi.org/10.5281/zenodo.22902724
+
+### County-level personal income data
+
+**Source:** U.S. Bureau of Economic Analysis (BEA)
+
+[**BEA Regional Data Downloads**](https://apps.bea.gov/regional/downloadzip.htm)
+
+This project uses the BEA's CAINC1 county personal income dataset:
+
+- **Line Code 2:** Population
+- **Line Code 3:** Per Capita Personal Income
+
+These annual county-level estimates provide population and income context for the shelter records.
+
+**Citation:**  
+U.S. Bureau of Economic Analysis. *CAINC1: County Personal Income Summary*. Regional Economic Accounts. https://apps.bea.gov/regional/downloadzip.htm
+
+### Combined dataset and aggregation
+
+The two source datasets were cleaned and combined into a single working dataset used by the dashboard.
+
+[Download the combined and cleaned dataset](shelter_income_data.xlsx)
+
+The dashboard aggregates records according to the analysis being displayed:
+
+| Dashboard analysis | How records are summarized |
+|---|---|
+| County overview | Sum of reporting shelter activity in the selected county |
+| Geographic comparison | County-level totals |
+| Historical performance | Annual sums across reporting shelters in the selected county or state |
+| Shelter vs. county comparison | Average activity per reporting organization |
+| Income-based benchmarking | County-level measures grouped by income quartile |
+
+For the Shelter vs. County Comparison, organizations are grouped by county and year before county and state averages are calculated. The selected shelter may also be included in these regional averages if it appears in the underlying dataset.
+
+## Glossary & Measure Definitions
+
+The definitions below explain the measures used throughout the dashboard.
+
+### Intake and outcome measures
+
+| Measure | Definition |
+|---|---|
+| **Gross Live Intakes** | Total live animals entering a shelter, including transfers in. |
+| **Net Live Intakes** | Gross live intakes minus transfers in. This excludes animals transferred from another organization so they are not counted as new community intake in this measure. |
+| **Live Outcomes** | Total animals leaving the shelter through live outcomes, including adoptions, returns to owners, transfers out, and other live outcomes. |
+| **Transfers In** | Animals received by a shelter from another organization. |
+| **Transfers Out** | Animals transferred from the reporting shelter to another organization. |
+
+Net Live Intakes are represented in the source data by these non-transfer intake categories:
+
+- Stray / At Large
+- Relinquished by Owner
+- Owner Requested Euthanasia
+- Other Intakes
+- Reason Not Given
+
+Transfers in are tracked separately.
+
+### Intake-to-outcome ratio
+
+**Calculation:** Net Live Intakes ÷ Live Outcomes
+
+This ratio compares the number of net live intakes with the number of live outcomes during the reporting period.
+
+| Result | Interpretation |
+|---|---|
+| **Greater than 1** | Net live intakes exceed live outcomes. |
+| **Equal to 1** | Net live intakes and live outcomes are equal. |
+| **Less than 1** | Live outcomes exceed net live intakes. |
+
+A higher ratio means intake activity is greater relative to live outcomes. A lower ratio means live outcomes are greater relative to net intakes. The ratio is not calculated when live outcomes are zero or unavailable.
+
+### Intake surplus
+
+**Calculation:** Net Live Intakes − Live Outcomes
+
+Intake surplus measures the numerical difference between net live intakes and live outcomes.
+
+| Result | Interpretation |
+|---|---|
+| **Positive** | Net live intakes exceed live outcomes. |
+| **Zero** | Net live intakes and live outcomes are equal. |
+| **Negative** | Live outcomes exceed net live intakes. |
+
+This measure compares intake and outcome activity as a difference rather than a ratio. An intake surplus does **not** represent the number of animals currently housed in a shelter.
+
+### Net transfers
+
+**Calculation:** Transfers In − Transfers Out
+
+Net transfers summarize the difference between the number of animals received from other organizations and the number transferred out.
+
+| Result | Interpretation |
+|---|---|
+| **Positive** | More transfers in than transfers out; the shelter is a net receiver. |
+| **Zero** | Transfers in and transfers out are equal. |
+| **Negative** | More transfers out than transfers in; the shelter is a net sender. |
+
+Transfer counts are reported by each organization. They do not identify the specific organizations involved in individual transfers or establish the direction of particular transfer relationships.
+
+### Per capita personal income
+
+**Definition:** Total Personal Income ÷ Population
+
+Per capita personal income represents average personal income per resident in a county. The BEA provides this measure directly in CAINC1 under Line Code 3; population is provided under Line Code 2.
+
+It is used as a broad economic indicator, not as a direct measure of household income or the resources available to an individual shelter.
+
+### Income quartiles
+
+Counties are grouped into four income quartiles based on their per capita personal income. County-year income observations are ranked and divided into four approximately equal groups.
+
+| Quartile | Relative income level |
+|---|---|
+| **Q1** | Lowest |
+| **Q2** | Lower-middle |
+| **Q3** | Upper-middle |
+| **Q4** | Highest |
+
+Quartiles make it possible to compare counties with similar income levels. They are analytical groupings, not official economic classifications. A county's quartile reflects its relative position within the income comparison dataset, not the financial circumstances of every resident.
+
+
+## Limitations & Responsible Use
+
+Shelter Insights is intended to support exploratory analysis and informed discussion. The following limitations are important when interpreting the dashboard.
+
+**Reporting coverage:** The analysis depends on shelter records available in the source dataset. Coverage may differ across counties and years. A missing record does not necessarily mean a shelter had no activity. During data preparation, missing or nonnumeric values in selected numeric measures are converted to zero. This may understate activity when a blank represents unreported information rather than an actual zero.
+
+**Geographic aggregation:** County-level results combine reporting organizations. Shelters in the same county may have very different operating conditions, resources, intake patterns, and service areas. County averages should not be interpreted as the performance of every shelter in that county.
+
+**Economic context:** Per capita personal income is a broad indicator. It does not directly measure household financial circumstances, demand for animal services, shelter funding, or resources available to individual organizations. The analysis identifies patterns and associations; it does not establish that income causes differences in shelter activity.
+
+**Transfers and capacity:** Transfers are reported as counts and do not identify specific transfer partners or show whether another shelter has unused capacity. A positive intake surplus or a lower intake-to-outcome ratio does not establish how many kennel spaces are available.
+
+**Activity vs. shelter population:** Intakes and outcomes measure activity over a reporting period. Their difference is not a direct measure of occupancy, length of stay, or the number of animals currently in care. Additional operational information is needed to evaluate actual shelter capacity or overcrowding.
+
+**Income over time:** BEA per capita personal income estimates are reported in current dollars and are not adjusted for inflation in this project. Changes across years may therefore reflect changes in price levels as well as changes in income.
+
+Use the dashboard as a starting point for questions and regional discussion—not as a standalone measure of shelter performance, overcrowding, or capacity. Local knowledge, staffing, available resources, animal needs, and verified partner capacity remain essential when evaluating possible strategies.
+
+The project aims to show how combining animal shelter and economic data can provide useful context for understanding regional shelter challenges and exploring opportunities for collaboration.

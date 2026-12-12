@@ -192,9 +192,10 @@ document
     });
 
     sessionStorage.setItem("shelterMetrics", JSON.stringify(metrics));
+    sessionStorage.setItem("shelterFilters", params.toString());
     console.log("Saving shelter metrics:", metrics);
 
-    const nextPage = new URL("benchmarking.html", window.location.href);
+    const nextPage = new URL("analysis.html", window.location.href);
     nextPage.search = params.toString();
     window.location.href = nextPage.href;
   });

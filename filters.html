@@ -1,0 +1,57 @@
+<script>
+(function () {
+
+    const filterNames = [
+        "State",
+        "County",
+        "Data Year",
+        "Species Type"
+    ];
+
+    const storageKey = "shelterFilters";
+    const currentParams = new URLSearchParams(window.location.search);
+
+    let savedParams = new URLSearchParams();
+
+    // If this page already has filters in its URL,
+    // save them for use on the other pages.
+    if (filterNames.some(name => currentParams.has(name))) {
+
+        filterNames.forEach(name => {
+            if (currentParams.has(name)) {
+                savedParams.set(name, currentParams.get(name));
+            }
+        });
+
+        sessionStorage.setItem(storageKey, savedParams.toString());
+
+    } else {
+
+        // Otherwise, retrieve the filters saved earlier.
+        const storedFilters = sessionStorage.getItem(storageKey);
+
+        if (storedFilters) {
+            savedParams = new URLSearchParams(storedFilters);
+        }
+    }
+
+    // Add the saved filters to the site's navigation links.
+    document.querySelectorAll(".navbar a.nav-link").forEach(link => {
+
+        const linkUrl = new URL(link.href, window.location.href);
+
+        if (linkUrl.origin !== window.location.origin) {
+            return;
+        }
+
+        filterNames.forEach(name => {
+            if (savedParams.has(name)) {
+                linkUrl.searchParams.set(name, savedParams.get(name));
+            }
+        });
+
+        link.href = linkUrl.toString();
+    });
+
+})();
+</script>

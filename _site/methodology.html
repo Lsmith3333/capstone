@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>methodology – Shelter Insights</title>
+<title>About the Data – Shelter Insights</title>
 <style>
 /* Default styles provided by pandoc.
 ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
@@ -63,7 +63,7 @@ ul.task-list li input[type="checkbox"] {
 <link rel="stylesheet" href="styles.css">
 </head>
 
-<body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
+<body class="nav-fixed fullcontent quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
 
 <div id="quarto-search-results"></div>
   <header id="quarto-header" class="headroom fixed-top">
@@ -84,16 +84,16 @@ ul.task-list li input[type="checkbox"] {
 <span class="menu-text">Data Input / Shelter Profile</span></a>
   </li>  
   <li class="nav-item">
+    <a class="nav-link" href="./analysis.html"> 
+<span class="menu-text">Data Statistical Analysis</span></a>
+  </li>  
+  <li class="nav-item">
     <a class="nav-link" href="./benchmarking.html"> 
 <span class="menu-text">County Benchmarking</span></a>
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="./transfers.html"> 
 <span class="menu-text">Regional Transfer Intelligence</span></a>
-  </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="./trends.html"> 
-<span class="menu-text">Trends</span></a>
   </li>  
   <li class="nav-item">
     <a class="nav-link active" href="./methodology.html" aria-current="page"> 
@@ -110,19 +110,352 @@ ul.task-list li input[type="checkbox"] {
 <div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
 <!-- sidebar -->
 <!-- margin-sidebar -->
-    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar zindex-bottom">
-        
-    </div>
+    
 <!-- main -->
-<main class="content" id="quarto-document-content" tabindex="-1"><header id="title-block-header" class="quarto-title-block"></header>
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">About the Data</h1>
+</div>
 
 
 
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
 
 
+</header>
 
+
+<section id="project-purpose" class="level2">
+<h2 class="anchored" data-anchor-id="project-purpose">Project Purpose</h2>
+<p>Shelter Insights is an analytical tool for animal shelter administrators. It helps users compare a shelter’s intake and outcome activity with reporting organizations in its county and state, while providing additional economic and historical context.</p>
+<p>The project explores the following question:</p>
+<div class="guiding-question">
+<p>Is county-level per capita personal income negatively associated with shelter intake surpluses, and can this relationship help individual shelters develop strategies for transferring animals to alleviate overcrowding and bottlenecks?</p>
+</div>
+<p>By combining animal shelter records with county-level personal income data, the dashboard helps users identify patterns, make regional comparisons, and explore questions about coordinated transfers. It is intended to support informed discussion—not make operational decisions, identify specific transfer partners, or establish that economic conditions cause differences in shelter outcomes.</p>
+</section>
+<section id="data-sources" class="level2">
+<h2 class="anchored" data-anchor-id="data-sources">Data Sources</h2>
+<p>Shelter Insights combines two publicly documented datasets.</p>
+<section id="animal-shelter-intake-and-outcome-data" class="level3">
+<h3 class="anchored" data-anchor-id="animal-shelter-intake-and-outcome-data">Animal shelter intake and outcome data</h3>
+<p><strong>Source:</strong> Best Friends Animal Society</p>
+<p><a href="https://zenodo.org/records/22902724"><strong>Intake and Outcome Data from US Animal Shelters</strong></a></p>
+<p>The dataset contains annual, organization-level dog and cat intake and outcome records for 2019–2024. It includes live intakes, live outcomes, transfers, and other shelter activity. The original Zenodo record also provides a data dictionary.</p>
+<p><strong>Citation:</strong><br>
+Best Friends Animal Society. (2026). <em>Intake and Outcome Data from US Animal Shelters</em> [Data set]. Zenodo. https://doi.org/10.5281/zenodo.22902724</p>
+</section>
+<section id="county-level-personal-income-data" class="level3">
+<h3 class="anchored" data-anchor-id="county-level-personal-income-data">County-level personal income data</h3>
+<p><strong>Source:</strong> U.S. Bureau of Economic Analysis (BEA)</p>
+<p><a href="https://apps.bea.gov/regional/downloadzip.htm"><strong>BEA Regional Data Downloads</strong></a></p>
+<p>This project uses the BEA’s CAINC1 county personal income dataset:</p>
+<ul>
+<li><strong>Line Code 2:</strong> Population</li>
+<li><strong>Line Code 3:</strong> Per Capita Personal Income</li>
+</ul>
+<p>These annual county-level estimates provide population and income context for the shelter records.</p>
+<p><strong>Citation:</strong><br>
+U.S. Bureau of Economic Analysis. <em>CAINC1: County Personal Income Summary</em>. Regional Economic Accounts. https://apps.bea.gov/regional/downloadzip.htm</p>
+</section>
+<section id="combined-dataset-and-aggregation" class="level3">
+<h3 class="anchored" data-anchor-id="combined-dataset-and-aggregation">Combined dataset and aggregation</h3>
+<p>The two source datasets were cleaned and combined into a single working dataset used by the dashboard.</p>
+<p><a href="shelter_income_data.xlsx">Download the combined and cleaned dataset</a></p>
+<p>The dashboard aggregates records according to the analysis being displayed:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Dashboard analysis</th>
+<th>How records are summarized</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>County overview</td>
+<td>Sum of reporting shelter activity in the selected county</td>
+</tr>
+<tr class="even">
+<td>Geographic comparison</td>
+<td>County-level totals</td>
+</tr>
+<tr class="odd">
+<td>Historical performance</td>
+<td>Annual sums across reporting shelters in the selected county or state</td>
+</tr>
+<tr class="even">
+<td>Shelter vs.&nbsp;county comparison</td>
+<td>Average activity per reporting organization</td>
+</tr>
+<tr class="odd">
+<td>Income-based benchmarking</td>
+<td>County-level measures grouped by income quartile</td>
+</tr>
+</tbody>
+</table>
+<p>For the Shelter vs.&nbsp;County Comparison, organizations are grouped by county and year before county and state averages are calculated. The selected shelter may also be included in these regional averages if it appears in the underlying dataset.</p>
+</section>
+</section>
+<section id="glossary-measure-definitions" class="level2">
+<h2 class="anchored" data-anchor-id="glossary-measure-definitions">Glossary &amp; Measure Definitions</h2>
+<p>The definitions below explain the measures used throughout the dashboard.</p>
+<section id="intake-and-outcome-measures" class="level3">
+<h3 class="anchored" data-anchor-id="intake-and-outcome-measures">Intake and outcome measures</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Measure</th>
+<th>Definition</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Gross Live Intakes</strong></td>
+<td>Total live animals entering a shelter, including transfers in.</td>
+</tr>
+<tr class="even">
+<td><strong>Net Live Intakes</strong></td>
+<td>Gross live intakes minus transfers in. This excludes animals transferred from another organization so they are not counted as new community intake in this measure.</td>
+</tr>
+<tr class="odd">
+<td><strong>Live Outcomes</strong></td>
+<td>Total animals leaving the shelter through live outcomes, including adoptions, returns to owners, transfers out, and other live outcomes.</td>
+</tr>
+<tr class="even">
+<td><strong>Transfers In</strong></td>
+<td>Animals received by a shelter from another organization.</td>
+</tr>
+<tr class="odd">
+<td><strong>Transfers Out</strong></td>
+<td>Animals transferred from the reporting shelter to another organization.</td>
+</tr>
+</tbody>
+</table>
+<p>Net Live Intakes are represented in the source data by these non-transfer intake categories:</p>
+<ul>
+<li>Stray / At Large</li>
+<li>Relinquished by Owner</li>
+<li>Owner Requested Euthanasia</li>
+<li>Other Intakes</li>
+<li>Reason Not Given</li>
+</ul>
+<p>Transfers in are tracked separately.</p>
+</section>
+<section id="intake-to-outcome-ratio" class="level3">
+<h3 class="anchored" data-anchor-id="intake-to-outcome-ratio">Intake-to-outcome ratio</h3>
+<p><strong>Calculation:</strong> Net Live Intakes ÷ Live Outcomes</p>
+<p>This ratio compares the number of net live intakes with the number of live outcomes during the reporting period.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Result</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Greater than 1</strong></td>
+<td>Net live intakes exceed live outcomes.</td>
+</tr>
+<tr class="even">
+<td><strong>Equal to 1</strong></td>
+<td>Net live intakes and live outcomes are equal.</td>
+</tr>
+<tr class="odd">
+<td><strong>Less than 1</strong></td>
+<td>Live outcomes exceed net live intakes.</td>
+</tr>
+</tbody>
+</table>
+<p>A higher ratio means intake activity is greater relative to live outcomes. A lower ratio means live outcomes are greater relative to net intakes. The ratio is not calculated when live outcomes are zero or unavailable.</p>
+</section>
+<section id="intake-surplus" class="level3">
+<h3 class="anchored" data-anchor-id="intake-surplus">Intake surplus</h3>
+<p><strong>Calculation:</strong> Net Live Intakes − Live Outcomes</p>
+<p>Intake surplus measures the numerical difference between net live intakes and live outcomes.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Result</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Positive</strong></td>
+<td>Net live intakes exceed live outcomes.</td>
+</tr>
+<tr class="even">
+<td><strong>Zero</strong></td>
+<td>Net live intakes and live outcomes are equal.</td>
+</tr>
+<tr class="odd">
+<td><strong>Negative</strong></td>
+<td>Live outcomes exceed net live intakes.</td>
+</tr>
+</tbody>
+</table>
+<p>This measure compares intake and outcome activity as a difference rather than a ratio. An intake surplus does <strong>not</strong> represent the number of animals currently housed in a shelter.</p>
+</section>
+<section id="net-transfers" class="level3">
+<h3 class="anchored" data-anchor-id="net-transfers">Net transfers</h3>
+<p><strong>Calculation:</strong> Transfers In − Transfers Out</p>
+<p>Net transfers summarize the difference between the number of animals received from other organizations and the number transferred out.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Result</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Positive</strong></td>
+<td>More transfers in than transfers out; the shelter is a net receiver.</td>
+</tr>
+<tr class="even">
+<td><strong>Zero</strong></td>
+<td>Transfers in and transfers out are equal.</td>
+</tr>
+<tr class="odd">
+<td><strong>Negative</strong></td>
+<td>More transfers out than transfers in; the shelter is a net sender.</td>
+</tr>
+</tbody>
+</table>
+<p>Transfer counts are reported by each organization. They do not identify the specific organizations involved in individual transfers or establish the direction of particular transfer relationships.</p>
+</section>
+<section id="per-capita-personal-income" class="level3">
+<h3 class="anchored" data-anchor-id="per-capita-personal-income">Per capita personal income</h3>
+<p><strong>Definition:</strong> Total Personal Income ÷ Population</p>
+<p>Per capita personal income represents average personal income per resident in a county. The BEA provides this measure directly in CAINC1 under Line Code 3; population is provided under Line Code 2.</p>
+<p>It is used as a broad economic indicator, not as a direct measure of household income or the resources available to an individual shelter.</p>
+</section>
+<section id="income-quartiles" class="level3">
+<h3 class="anchored" data-anchor-id="income-quartiles">Income quartiles</h3>
+<p>Counties are grouped into four income quartiles based on their per capita personal income. County-year income observations are ranked and divided into four approximately equal groups.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Quartile</th>
+<th>Relative income level</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>Q1</strong></td>
+<td>Lowest</td>
+</tr>
+<tr class="even">
+<td><strong>Q2</strong></td>
+<td>Lower-middle</td>
+</tr>
+<tr class="odd">
+<td><strong>Q3</strong></td>
+<td>Upper-middle</td>
+</tr>
+<tr class="even">
+<td><strong>Q4</strong></td>
+<td>Highest</td>
+</tr>
+</tbody>
+</table>
+<p>Quartiles make it possible to compare counties with similar income levels. They are analytical groupings, not official economic classifications. A county’s quartile reflects its relative position within the income comparison dataset, not the financial circumstances of every resident.</p>
+</section>
+</section>
+<section id="limitations-responsible-use" class="level2">
+<h2 class="anchored" data-anchor-id="limitations-responsible-use">Limitations &amp; Responsible Use</h2>
+<p>Shelter Insights is intended to support exploratory analysis and informed discussion. The following limitations are important when interpreting the dashboard.</p>
+<p><strong>Reporting coverage:</strong> The analysis depends on shelter records available in the source dataset. Coverage may differ across counties and years. A missing record does not necessarily mean a shelter had no activity. During data preparation, missing or nonnumeric values in selected numeric measures are converted to zero. This may understate activity when a blank represents unreported information rather than an actual zero.</p>
+<p><strong>Geographic aggregation:</strong> County-level results combine reporting organizations. Shelters in the same county may have very different operating conditions, resources, intake patterns, and service areas. County averages should not be interpreted as the performance of every shelter in that county.</p>
+<p><strong>Economic context:</strong> Per capita personal income is a broad indicator. It does not directly measure household financial circumstances, demand for animal services, shelter funding, or resources available to individual organizations. The analysis identifies patterns and associations; it does not establish that income causes differences in shelter activity.</p>
+<p><strong>Transfers and capacity:</strong> Transfers are reported as counts and do not identify specific transfer partners or show whether another shelter has unused capacity. A positive intake surplus or a lower intake-to-outcome ratio does not establish how many kennel spaces are available.</p>
+<p><strong>Activity vs.&nbsp;shelter population:</strong> Intakes and outcomes measure activity over a reporting period. Their difference is not a direct measure of occupancy, length of stay, or the number of animals currently in care. Additional operational information is needed to evaluate actual shelter capacity or overcrowding.</p>
+<p><strong>Income over time:</strong> BEA per capita personal income estimates are reported in current dollars and are not adjusted for inflation in this project. Changes across years may therefore reflect changes in price levels as well as changes in income.</p>
+<p>Use the dashboard as a starting point for questions and regional discussion—not as a standalone measure of shelter performance, overcrowding, or capacity. Local knowledge, staffing, available resources, animal needs, and verified partner capacity remain essential when evaluating possible strategies.</p>
+<p>The project aims to show how combining animal shelter and economic data can provide useful context for understanding regional shelter challenges and exploring opportunities for collaboration.</p>
+
+
+</section>
 
 </main> <!-- /main -->
+<script>
+(function () {
+
+    const filterNames = [
+        "State",
+        "County",
+        "Data Year",
+        "Species Type"
+    ];
+
+    const storageKey = "shelterFilters";
+    const currentParams = new URLSearchParams(window.location.search);
+
+    let savedParams = new URLSearchParams();
+
+    // If this page already has filters in its URL,
+    // save them for use on the other pages.
+    if (filterNames.some(name => currentParams.has(name))) {
+
+        filterNames.forEach(name => {
+            if (currentParams.has(name)) {
+                savedParams.set(name, currentParams.get(name));
+            }
+        });
+
+        sessionStorage.setItem(storageKey, savedParams.toString());
+
+    } else {
+
+        // Otherwise, retrieve the filters saved earlier.
+        const storedFilters = sessionStorage.getItem(storageKey);
+
+        if (storedFilters) {
+            savedParams = new URLSearchParams(storedFilters);
+        }
+    }
+
+    // Add the saved filters to the site's navigation links.
+    document.querySelectorAll(".navbar a.nav-link").forEach(link => {
+
+        const linkUrl = new URL(link.href, window.location.href);
+
+        if (linkUrl.origin !== window.location.origin) {
+            return;
+        }
+
+        filterNames.forEach(name => {
+            if (savedParams.has(name)) {
+                linkUrl.searchParams.set(name, savedParams.get(name));
+            }
+        });
+
+        link.href = linkUrl.toString();
+    });
+
+})();
+</script>
 <script id="quarto-html-after-body" type="application/javascript">
   window.document.addEventListener("DOMContentLoaded", function (event) {
     const icon = "";

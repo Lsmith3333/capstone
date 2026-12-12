@@ -1,130 +1,163 @@
-
 ```{python}
+
 #| echo: false
 import pandas as pd
 import json
 import re
+import pickle
+from pathlib import Path
 from IPython.display import HTML, display
 
 # --------------------------------------------------
-# 1. Read the shelter dataset
+# 1. Set up the data cache
 # --------------------------------------------------
 
-df = pd.read_excel("shelter_income_data.xlsx")
+source_file = Path("shelter_income_data.xlsx")
 
+cache_folder = Path("_data")
+cache_folder.mkdir(exist_ok=True)
 
-# --------------------------------------------------
-# 2. Find the appropriate columns
-#    "Total" columns are used for All species.
-#    Canine/Feline columns are used for those selections.
-# --------------------------------------------------
+cache_file = cache_folder / "benchmarking_cache.pkl"
 
+# Increase this number if you change the data preparation logic.
+cache_version = 1
+
+source_modified = source_file.stat().st_mtime_ns
+
+# Shared helper used throughout the Benchmarking page.
 def normalize_column(name):
     return re.sub(r"[^a-z0-9]", "", str(name).lower())
 
-
 def find_metric_column(species, metric):
-    """
-    Find a metric column for the selected species.
-    For All, use the Total column.
-    """
 
-    metric_normalized = normalize_column(metric)
+        metric_normalized = normalize_column(metric)
 
-    if species == "All":
-        possible_columns = [
-            col for col in df.columns
-            if normalize_column(col).startswith("total")
-            and metric_normalized in normalize_column(col)
-        ]
-    else:
-        species_normalized = normalize_column(species)
+        if species == "All":
+            possible_columns = [
+                col for col in df.columns
+                if normalize_column(col).startswith("total")
+                and metric_normalized in normalize_column(col)
+            ]
+        else:
+            species_normalized = normalize_column(species)
 
-        possible_columns = [
-            col for col in df.columns
-            if normalize_column(col).startswith(species_normalized)
-            and metric_normalized in normalize_column(col)
-        ]
+            possible_columns = [
+                col for col in df.columns
+                if normalize_column(col).startswith(species_normalized)
+                and metric_normalized in normalize_column(col)
+            ]
 
-    if not possible_columns:
-        raise ValueError(
-            f"Could not find the {metric} column for {species}. "
-            f"Check the column names in shelter_income_data.xlsx."
-        )
+        if not possible_columns:
+            raise ValueError(
+                f"Could not find the {metric} column for {species}. "
+                "Check the column names in shelter_income_data.xlsx."
+            )
 
-    return possible_columns[0]
-
-
-# The four measures displayed in the County Overview.
-metric_names = {
-    "net_intakes": "Live Intakes Net",
-    "live_outcomes": "Live Outcomes",
-    "transfers_in": "Live Intakes Transferred In",
-    "transfers_out": "Live Outcomes Transferred Out"
-}
+        return possible_columns[0]
 
 
 # --------------------------------------------------
-# 3. Prepare data for All, Canine, and Feline
+# 2. Load cached data or prepare it again
 # --------------------------------------------------
 
-overview_data = []
+use_cache = False
 
-for species in ["All", "Canine", "Feline"]:
+if cache_file.exists():
 
-    selected_columns = {
-        metric: find_metric_column(species, column_name)
-        for metric, column_name in metric_names.items()
+    with open(cache_file, "rb") as file:
+        cached_data = pickle.load(file)
+
+    if (
+        cached_data["version"] == cache_version
+        and cached_data["source_modified"] == source_modified
+    ):
+        df = cached_data["df"]
+        overview_data = cached_data["overview_data"]
+        use_cache = True
+
+
+if not use_cache:
+
+    # Read the shelter dataset.
+    df = pd.read_excel(source_file)
+
+
+    # The four measures displayed in the County Overview.
+    metric_names = {
+        "net_intakes": "Live Intakes Net",
+        "live_outcomes": "Live Outcomes",
+        "transfers_in": "Live Intakes Transferred In",
+        "transfers_out": "Live Outcomes Transferred Out"
     }
 
-    working_df = df[
-        ["State", "County", "Data Year"] +
-        list(selected_columns.values())
-    ].copy()
 
-    # Convert the four measures to numeric values.
-    for column in selected_columns.values():
-        working_df[column] = pd.to_numeric(
-            working_df[column], errors="coerce"
-        ).fillna(0)
+    # Prepare data for All, Canine, and Feline.
+    overview_data = []
 
-    # Add the species selection to the data.
-    working_df["Species Type"] = species
+    for species in ["All", "Canine", "Feline"]:
 
-    # Aggregate shelter records to the county level.
-    county_data = (
-        working_df
-        .groupby(
-            ["State", "County", "Data Year", "Species Type"],
-            as_index=False
-        )[list(selected_columns.values())]
-        .sum()
-    )
+        selected_columns = {
+            metric: find_metric_column(species, column_name)
+            for metric, column_name in metric_names.items()
+        }
 
-    # Rename the columns to simpler names for JavaScript.
-    county_data = county_data.rename(columns={
-        selected_columns["net_intakes"]: "net_intakes",
-        selected_columns["live_outcomes"]: "live_outcomes",
-        selected_columns["transfers_in"]: "transfers_in",
-        selected_columns["transfers_out"]: "transfers_out"
-    })
+        working_df = df[
+            ["State", "County", "Data Year"] +
+            list(selected_columns.values())
+        ].copy()
 
-    overview_data.extend(
-        county_data.to_dict(orient="records")
-    )
+        for column in selected_columns.values():
+            working_df[column] = pd.to_numeric(
+                working_df[column], errors="coerce"
+            ).fillna(0)
+
+        working_df["Species Type"] = species
+
+        county_data = (
+            working_df
+            .groupby(
+                ["State", "County", "Data Year", "Species Type"],
+                as_index=False
+            )[list(selected_columns.values())]
+            .sum()
+        )
+
+        county_data = county_data.rename(columns={
+            selected_columns["net_intakes"]: "net_intakes",
+            selected_columns["live_outcomes"]: "live_outcomes",
+            selected_columns["transfers_in"]: "transfers_in",
+            selected_columns["transfers_out"]: "transfers_out"
+        })
+
+        overview_data.extend(
+            county_data.to_dict(orient="records")
+        )
 
 
-# Convert the prepared data to JSON for the page.
+    # Save the prepared data for future renders.
+    cached_data = {
+        "version": cache_version,
+        "source_modified": source_modified,
+        "df": df,
+        "overview_data": overview_data
+    }
+
+    with open(cache_file, "wb") as file:
+        pickle.dump(cached_data, file)
+
+
+# --------------------------------------------------
+# 3. Convert prepared data to JSON for JavaScript
+# --------------------------------------------------
+
 overview_json = json.dumps(overview_data, default=str)
 
-# Prevent special characters from interfering with the script tag.
 overview_json = (
     overview_json
     .replace("<", "\\u003c")
     .replace(">", "\\u003e")
     .replace("&", "\\u0026")
 )
-
 
 # --------------------------------------------------
 # 4. Display the County Overview
@@ -1880,7 +1913,7 @@ geographic_map_html = """
                 type="button"
                 class="geographic-view-button"
             >
-                State View
+                Switch to State View
             </button>
 
         </div>
@@ -2330,8 +2363,8 @@ __STATE_GEOJSON_JSON__
 
         // Update the button label.
         viewToggle.textContent = isStateView
-            ? "U.S. View"
-            : "State View";
+            ? "Switch to U.S. View"
+            : "Switch to State View";
 
         // Redraw the map.
         renderGeographicMap();
@@ -2690,77 +2723,449 @@ display(HTML(f"""
 </script>
 ```
 
+```{python}
+#| echo: false
 
-<div id="tableau-container"></div>
 
-<script type="module">
-  import {
-    TableauViz
-  } from "https://public.tableau.com/javascripts/api/tableau.embedding.3.latest.min.js";
+# Prepare historical county and state totals for 2019–2024.
 
-  // Retrieve user-entered metrics
-  const metrics = JSON.parse(
-    sessionStorage.getItem("shelterMetrics") || "{}"
-  );
+historical_metrics = {
+    "net_intakes": "Live Intakes Net",
+    "live_outcomes": "Live Outcomes"
+}
 
-  console.log("Values received from input page:", metrics);
+historical_data = []
 
-  // Retrieve geographic selections from the URL
-  const urlParams = new URLSearchParams(window.location.search);
+for species in ["All", "Canine", "Feline"]:
 
-  const tableauViz = new TableauViz();
-  tableauViz.id = "tableauViz";
-  tableauViz.toolbar = "bottom";
-  tableauViz.hideTabs = true;
-  tableauViz.style.width = "100%";
-  tableauViz.style.height = "800px";
-
-  // Pass user-entered parameters into Tableau
-  for (const parameterName of [
-    "User Total Live Intake",
-    "User Total Live Outcomes",
-    "User Total Transfers In",
-    "User Total Transfers Out"
-  ]) {
-    const value = metrics[parameterName];
-
-    if (value === undefined || value === "") {
-      continue;
+    selected_columns = {
+        metric: find_metric_column(species, column_name)
+        for metric, column_name in historical_metrics.items()
     }
 
-    const parameter = document.createElement("viz-parameter");
-    parameter.setAttribute("name", parameterName);
-    parameter.setAttribute("value", String(value));
-    tableauViz.appendChild(parameter);
-  }
+    working_df = df[
+        ["State", "County", "Data Year"] +
+        list(selected_columns.values())
+    ].copy()
 
-  // Load the updated Tableau workbook
-  tableauViz.src =
-    "https://public.tableau.com/views/Capstone_17955613129230/IntakeSurplusBenchmark";
+    for column in ["State", "County"]:
+        working_df[column] = (
+            working_df[column].astype("string").str.strip()
+        )
 
-  // Apply the selected geographic filters
-  tableauViz.addEventListener("firstinteractive", async () => {
-    const sheet = tableauViz.workbook.activeSheet;
+    working_df["Data Year"] = pd.to_numeric(
+        working_df["Data Year"], errors="coerce"
+    )
 
-    const filters = [
-      { field: "State", value: urlParams.get("State") },
-      { field: "County", value: urlParams.get("County") },
-      { field: "Data Year", value: urlParams.get("Data Year") },
-      { field: "Species Type", value: urlParams.get("Species Type") }
-    ];
+    working_df = working_df[
+        working_df["Data Year"].between(2019, 2024)
+    ].dropna(subset=["State", "County", "Data Year"])
 
-    for (const filter of filters) {
-      if (filter.value) {
-        await sheet.applyFilterAsync(
-          filter.field,
-          [filter.value],
-          "replace"
-        );
-      }
+    for column in selected_columns.values():
+        working_df[column] = pd.to_numeric(
+            working_df[column], errors="coerce"
+        ).fillna(0)
+
+    working_df = working_df.rename(columns={
+        selected_columns["net_intakes"]: "net_intakes",
+        selected_columns["live_outcomes"]: "live_outcomes"
+    })
+
+    # County totals: sum across all reporting shelters.
+    county_totals = (
+        working_df
+        .groupby(["State", "County", "Data Year"], as_index=False)[
+            ["net_intakes", "live_outcomes"]
+        ]
+        .sum()
+    )
+
+    county_totals["level"] = "County"
+    county_totals["Species Type"] = species
+
+    # State totals: sum across all reporting shelters in the state.
+    state_totals = (
+        working_df
+        .groupby(["State", "Data Year"], as_index=False)[
+            ["net_intakes", "live_outcomes"]
+        ]
+        .sum()
+    )
+
+    state_totals["County"] = ""
+    state_totals["level"] = "State"
+    state_totals["Species Type"] = species
+
+    historical_data.extend(
+        county_totals.to_dict(orient="records")
+    )
+
+    historical_data.extend(
+        state_totals.to_dict(orient="records")
+    )
+
+
+historical_json = json.dumps(historical_data, default=str)
+
+historical_json = (
+    historical_json
+    .replace("<", "\\u003c")
+    .replace(">", "\\u003e")
+    .replace("&", "\\u0026")
+)
+
+display(HTML(f"""
+<div id="historical-performance">
+
+    <h3 class="historical-section-title">
+        Historical Performance
+    </h3>
+
+    <div id="historical-chart"></div>
+
+    <p class="historical-note">
+        Historical totals represent combined activity across reporting
+        shelters in the selected county or state. Net live intakes
+        exclude transfers in.
+    </p>
+
+    <script type="application/json" id="historical-data">
+    {historical_json}
+    </script>
+
+</div>
+"""))
+```
+
+```{=html}
+<script>
+(function () {
+
+    const historicalData = JSON.parse(
+        document.getElementById("historical-data").textContent
+    );
+
+    const params = new URLSearchParams(window.location.search);
+
+    const selectedState =
+        params.get("State") || params.get("state");
+
+    const selectedCounty =
+        params.get("County") || params.get("county");
+
+    const selectedSpecies =
+        params.get("Species Type") ||
+        params.get("SpeciesType") ||
+        params.get("species") ||
+        "All";
+
+    const chart = document.getElementById("historical-chart");
+
+    const years = [2019, 2020, 2021, 2022, 2023, 2024];
+
+    let currentView = "County";
+
+    function formatNumber(value) {
+        return Math.round(value).toLocaleString("en-US");
     }
-  });
 
-  document
-    .getElementById("tableau-container")
-    .appendChild(tableauViz);
+    function renderChart() {
+
+        const matchingData = historicalData.filter(row => {
+
+            const matchesSpecies =
+                row["Species Type"] === selectedSpecies;
+
+            const matchesState =
+                String(row.State).toLowerCase() ===
+                String(selectedState).toLowerCase();
+
+            const matchesCounty =
+                String(row.County).toLowerCase() ===
+                String(selectedCounty).toLowerCase();
+
+            if (currentView === "County") {
+                return (
+                    row.level === "County" &&
+                    matchesSpecies &&
+                    matchesState &&
+                    matchesCounty
+                );
+            }
+
+            return (
+                row.level === "State" &&
+                matchesSpecies &&
+                matchesState
+            );
+        });
+
+        const yearlyData = {};
+
+        years.forEach(year => {
+            yearlyData[year] = {
+                net_intakes: null,
+                live_outcomes: null
+            };
+        });
+
+        matchingData.forEach(row => {
+            const year = Number(row["Data Year"]);
+
+            if (yearlyData[year]) {
+                yearlyData[year].net_intakes =
+                    Number(row.net_intakes);
+
+                yearlyData[year].live_outcomes =
+                    Number(row.live_outcomes);
+            }
+        });
+
+        const hasData = matchingData.length > 0;
+
+        if (!hasData) {
+            chart.innerHTML =
+                "<p>No historical data is available for this selection.</p>";
+            return;
+        }
+
+        const values = matchingData.flatMap(row => [
+            Number(row.net_intakes),
+            Number(row.live_outcomes)
+        ]);
+
+        const maxValue = Math.max(...values, 1);
+        const yMax = Math.ceil(maxValue / 4) * 4;
+
+        const width = 900;
+        const height = 420;
+
+        const left = 85;
+        const right = 865;
+        const top = 35;
+        const bottom = 335;
+
+        const xPosition = index =>
+            left + index * ((right - left) / (years.length - 1));
+
+        const yPosition = value =>
+            bottom - (value / yMax) * (bottom - top);
+
+        function createLine(metric) {
+
+            let path = "";
+            let drawing = false;
+
+            years.forEach((year, index) => {
+
+                const value = yearlyData[year][metric];
+
+                if (value === null) {
+                    drawing = false;
+                    return;
+                }
+
+                const x = xPosition(index);
+                const y = yPosition(value);
+
+                path += drawing
+                    ? ` L ${x} ${y}`
+                    : ` M ${x} ${y}`;
+
+                drawing = true;
+            });
+
+            return path;
+        }
+
+        let svg = `
+            <svg
+                viewBox="0 0 ${width} ${height}"
+                role="img"
+                aria-label="Historical live intake and live outcome trends"
+                style="width:100%; height:auto;"
+            >
+        `;
+
+        // Y-axis gridlines and labels.
+        for (let i = 0; i <= 4; i++) {
+
+            const value = yMax * i / 4;
+            const y = yPosition(value);
+
+            svg += `
+                <line
+                    x1="${left}"
+                    y1="${y}"
+                    x2="${right}"
+                    y2="${y}"
+                    stroke="#D9DCE3"
+                    stroke-width="1"
+                />
+
+                <text
+                    x="${left - 12}"
+                    y="${y + 4}"
+                    text-anchor="end"
+                    font-size="12"
+                    fill="#555555"
+                >${formatNumber(value)}</text>
+            `;
+        }
+
+        // X-axis year labels.
+        years.forEach((year, index) => {
+
+            const x = xPosition(index);
+
+            svg += `
+                <text
+                    x="${x}"
+                    y="${bottom + 28}"
+                    text-anchor="middle"
+                    font-size="13"
+                    fill="#333333"
+                >${year}</text>
+            `;
+        });
+
+        // Intake line.
+        svg += `
+            <path
+                d="${createLine("net_intakes")}"
+                fill="none"
+                stroke="#5F72C7"
+                stroke-width="3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+            />
+        `;
+
+        // Outcome line.
+        svg += `
+            <path
+                d="${createLine("live_outcomes")}"
+                fill="none"
+                stroke="#E6A817"
+                stroke-width="3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+            />
+        `;
+
+        // Data points.
+        [
+            { metric: "net_intakes", color: "#5F72C7" },
+            { metric: "live_outcomes", color: "#E6A817" }
+        ].forEach(series => {
+
+            years.forEach((year, index) => {
+
+                const value = yearlyData[year][series.metric];
+
+                if (value === null) return;
+
+                svg += `
+                    <circle
+                        cx="${xPosition(index)}"
+                        cy="${yPosition(value)}"
+                        r="5"
+                        fill="${series.color}"
+                        stroke="#FFFFFF"
+                        stroke-width="1.5"
+                    >
+                        <title>
+                            ${year}: ${formatNumber(value)}
+                        </title>
+                    </circle>
+                `;
+            });
+        });
+
+        svg += "</svg>";
+
+        chart.innerHTML = `
+            <div class="historical-chart-header">
+                <div class="historical-location-title">
+                    ${currentView === "County"
+                        ? selectedCounty + ", " + selectedState
+                        : selectedState}
+                </div>
+
+                <button
+                    type="button"
+                    id="historical-view-button"
+                    class="historical-view-button">
+                    ${currentView === "County"
+                        ? "Switch to State View"
+                        : "Switch to County View"}
+                </button>
+            </div>
+
+            ${svg}
+
+            <div class="historical-legend">
+                <span>
+                    <span class="historical-legend-color intake-line"></span>
+                    Net Live Intakes
+                </span>
+
+                <span>
+                    <span class="historical-legend-color outcome-line"></span>
+                    Live Outcomes
+                </span>
+            </div>
+        `;
+
+        viewButton.textContent =
+            currentView === "County"
+                ? "Switch to State View"
+                : "Switch to County View";
+    }
+
+    chart.addEventListener("click", function(event) {
+
+        if (event.target.id === "historical-view-button") {
+
+            currentView =
+                currentView === "County" ? "State" : "County";
+
+            renderChart();
+        }
+    });
+
+    renderChart();
+
+})();
+</script>
+```
+
+<script>
+(function() {
+    const transferLink = document.querySelector(
+        'a.nav-link[href*="transfers.html"]'
+    );
+
+    if (!transferLink) {
+        console.error("Transfers navbar link not found.");
+        return;
+    }
+
+    const currentParams = new URLSearchParams(
+        window.location.search
+    );
+
+    const transferUrl = new URL(
+        transferLink.href,
+        window.location.href
+    );
+
+    currentParams.forEach((value, key) => {
+        transferUrl.searchParams.set(key, value);
+    });
+
+    transferLink.href = transferUrl.toString();
+
+    console.log("Updated Transfers link:", transferLink.href);
+})();
 </script>
