@@ -669,10 +669,14 @@ input[type="submit"]:hover {
     font-weight: 500;
 }
 
+
 #historical-view-button:hover {
-    background: #F2F3F5;
+    background: #5F72C7;
+    color: #FFFFFF;
+    border-color: #5F72C7;
     filter: none;
 }
+
 
 #historical-chart svg {
     display: block;
