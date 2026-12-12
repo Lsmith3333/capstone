@@ -1090,12 +1090,8 @@ chart_script = r"""
 
         warning.innerHTML = `
             <div class="analysis-warning">
-                <strong>Not statistically significant.</strong>
-                The relationship for this selection is not
-                statistically significant at the 0.05 level.
-                There is insufficient evidence to conclude that
-                county income is associated with intake surplus
-                in this regional subset.
+                <strong>No statistically significant relationship detected.</strong>
+                 For the selected filters, the analysis does not provide sufficient evidence of an association between county-level income and shelter intake surpluses at the 0.05 significance level. This does not mean no relationship exists. Consider adjusting the filters to explore whether the relationship differs across years or species. Use these results as a starting point for further exploration, not as evidence that income has no influence.
             </div>
         `;
 
