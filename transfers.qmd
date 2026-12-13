@@ -609,12 +609,21 @@ geographic_map_html = """
 }
 
 .geographic-view-button {
-    padding: 8px 12px;
-    border: 1px solid #d5d9dd;
-    border-radius: 6px;
+    padding: 6px 11px;
+    border: 1px solid #5F72C7;
+    border-radius: 5px;
     background: #FFFFFF;
+    color: #5F72C7;
+    font-size: 12px;
+    font-weight: 500;
     cursor: pointer;
-    font-size: 13px;
+}
+
+.geographic-view-button:hover {
+    background: #5F72C7;
+    color: #FFFFFF;
+    border-color: #5F72C7;
+    filter: none;
 }
 
 .geographic-map-summary {
